@@ -341,8 +341,8 @@ body { -webkit-text-size-adjust: 100%; }
       </div>
 
       <div class="item-nav">
-        <button id="navPrev"><span class="dir">◀</span><span class="t"></span></button>
-        <button id="navNext"><span class="t"></span><span class="dir">▶</span></button>
+        <button id="navPrev" title="前の項目（←キー）"><span class="dir">◀</span><span class="t"></span><kbd>←</kbd></button>
+        <button id="navNext" title="次の項目（→キー）"><kbd>→</kbd><span class="t"></span><span class="dir">▶</span></button>
       </div>
 
       <section class="history">
@@ -1222,7 +1222,11 @@ function showView(name) {
 function selectItem(id) {
   const it = getItem(id);
   if (!it) return showHome();
-  cur = { id, phase: 'read', hintsUsed: 0, startedAt: null, hint: null, lastInput: '' };
+  // 本文の画面から移るときは、直前のモードを引き継ぐ（「読む」→「読む」、「書く」・答え合わせの結果→「書く」）。
+  // ほかの画面から来たとき（目次・問題の「本文」ボタン、アプリを開いた直後など）は「読む」から
+  const from = !$('#viewPractice').hidden && cur.id ? cur.phase : null;
+  const phase = from === 'write' || from === 'result' ? 'write' : 'read';
+  cur = { id, phase, hintsUsed: 0, startedAt: null, hint: null, lastInput: '' };
   state.settings.lastId = id; save();
   showView('practice');
   $('#pCat').textContent = it.cat || '未分類';
@@ -1231,7 +1235,7 @@ function selectItem(id) {
   $('#readView').innerHTML = bodyHtml(bodyOf(it.text));
   $('#input').value = state.drafts[id] || '';
   $('#hintBox').hidden = true;
-  setPhase('read');  // 開いたときは「読む」から
+  setPhase(phase);
   revealInNav(it);
   renderHistory(); renderList(); updateCount(); renderItemNav();
   const row = $('#itemList .item.active');
@@ -1471,7 +1475,7 @@ function renderItemNav() {
     btn.style.visibility = it ? 'visible' : 'hidden';
     btn.dataset.id = it ? it.id : '';
     btn.querySelector('.t').textContent = it ? label(it) : '';
-    btn.title = it ? it.title : '';
+    btn.title = it ? `${it.title}（${btn.id === 'navPrev' ? '←' : '→'}キー）` : '';
   }
 }
 
@@ -2500,6 +2504,29 @@ $('#tabRead').addEventListener('click', () => setPhase('read'));
 $('#tabWrite').addEventListener('click', () => setPhase(cur.phase === 'result' ? 'result' : 'write'));
 $('#btnGoWrite').addEventListener('click', () => setPhase('write'));
 for (const id of ['#navPrev', '#navNext']) $(id).addEventListener('click', e => { const to = e.currentTarget.dataset.id; if (to) selectItem(to); });
+function moveItem(dir) {
+  const to = $(dir < 0 ? '#navPrev' : '#navNext').dataset.id;
+  if (to) selectItem(to);
+}
+// スマホの左右スワイプで前後の項目へ。誤操作を避けるため、次の場合だけ反応する：
+// 「読む」か答え合わせの結果の画面、1本指、画面の端から始めていない、横に80px以上・横が縦の2倍以上、0.6秒以内、文字を選択していない
+let swipe = null;
+$('#viewPractice').addEventListener('touchstart', e => {
+  const t = e.touches[0];
+  const edge = 24;
+  swipe = (e.touches.length === 1 && cur.phase !== 'write' && !e.target.closest('input, textarea, select')
+    && t.clientX > edge && t.clientX < window.innerWidth - edge) ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+}, { passive: true });
+$('#viewPractice').addEventListener('touchend', e => {
+  if (!swipe) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, dt = Date.now() - swipe.at;
+  swipe = null;
+  const selecting = (document.getSelection() || '').toString().trim();
+  if (Math.abs(dx) >= 80 && Math.abs(dx) >= 2 * Math.abs(dy) && dt <= 600 && !selecting && cur.phase !== 'write') {
+    moveItem(dx < 0 ? 1 : -1);  // 左へスワイプ → 次の項目、右へスワイプ → 前の項目
+  }
+}, { passive: true });
+$('#viewPractice').addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
 $('#btnWake').addEventListener('click', () => setWake(!wakeLock));
 $('#btnHintChars').addEventListener('click', () => giveHint('chars'));
 $('#btnHintSentence').addEventListener('click', () => giveHint('sentence'));
@@ -2566,6 +2593,12 @@ document.addEventListener('keydown', e => {
   if (!$('#viewToc').hidden) return tocKeydown(e);
   if (!$('#viewQuiz').hidden) return quizKeydown(e);
   if ($('#viewPractice').hidden) return;
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    const el = document.activeElement;
+    const typing = el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+    if (!typing && cur.phase !== 'write') { e.preventDefault(); moveItem(e.key === 'ArrowLeft' ? -1 : 1); }
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
     if (cur.phase === 'write') doCheck();
