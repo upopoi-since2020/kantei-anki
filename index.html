@@ -144,6 +144,20 @@ details { margin-top: 14px; }
 summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 
 .history { margin-top: 32px; }
+/* 集中モード（PC の本文の画面だけ）：左の一覧・タイトル・記録を隠し、文字を大きくする。
+   1行が長くなりすぎないよう、本文の幅は1行40字台に収める */
+#btnFocus.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+@media (min-width: 761px) {
+  body.focus-mode .sidebar { display: none; }
+  body.focus-mode .app { grid-template-columns: 1fr; }
+  body.focus-mode main { padding-top: 16px; }
+  body.focus-mode #viewPractice { max-width: 960px; }
+  body.focus-mode #viewPractice .practice-head { justify-content: flex-end; margin-bottom: 12px; }
+  body.focus-mode #viewPractice .practice-head > div:first-child,
+  body.focus-mode #viewPractice .history { display: none; }
+  body.focus-mode #viewPractice .sheet { font-size: 20px; line-height: 2; padding: 28px 34px; }
+}
+@media (max-width: 760px) { #btnFocus { display: none; } }
 .history ol { list-style: none; padding: 0; margin: 0; }
 .history li { display: flex; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .history li .when { color: var(--muted); width: 92px; }
@@ -294,6 +308,7 @@ body { -webkit-text-size-adjust: 100%; }
             <option value="strict">判定：厳密（句読点も見る）</option>
             <option value="loose">判定：ゆるい（句読点・括弧を無視）</option>
           </select>
+          <button id="btnFocus" class="small" aria-pressed="false" title="左の一覧などを隠して本文だけにする（Fキー）">集中モード <kbd>F</kbd></button>
         </div>
       </div>
 
@@ -1204,6 +1219,19 @@ function applyModeLabels() {
 }
 matchMedia('(max-width: 760px)').addEventListener('change', applyModeLabels);
 
+// ---------- 集中モード（PC の本文の画面だけ。F キーかボタンで出入りする） ----------
+function setFocusMode(on) {
+  document.body.classList.toggle('focus-mode', on);
+  $('#btnFocus').classList.toggle('on', on);
+  $('#btnFocus').setAttribute('aria-pressed', String(on));
+  $('#btnFocus').innerHTML = on ? '集中モードを終了 <kbd>F</kbd>' : '集中モード <kbd>F</kbd>';
+}
+// 入力欄にカーソルがあるか（あるときは、F や矢印キーを文字入力・カーソル移動に使う）
+function isTyping() {
+  const el = document.activeElement;
+  return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+}
+
 // ---------- 練習画面 ----------
 let cur = { id: null, phase: 'write', hintsUsed: 0, startedAt: null, hint: null, lastInput: '' };
 
@@ -1214,7 +1242,7 @@ function showView(name) {
   $('#viewToc').hidden = name !== 'toc';
   $('#viewQuiz').hidden = name !== 'quiz';
   closeNav();
-  if (name !== 'practice') setWake(false);  // 本文以外の画面に移ったら解除（別の項目の「読む」へは引き継ぐ）
+  if (name !== 'practice') { setWake(false); setFocusMode(false); }  // 本文以外の画面に移ったら解除（別の項目へは引き継ぐ）
   setMobileTitle({ toc: '目次', manage: '登録・管理', quiz: '問題' }[name]);
   if (name !== 'practice') { cur.id = null; renderList(); }
 }
@@ -2503,6 +2531,7 @@ $('#emptySample').addEventListener('click', addSample);
 $('#tabRead').addEventListener('click', () => setPhase('read'));
 $('#tabWrite').addEventListener('click', () => setPhase(cur.phase === 'result' ? 'result' : 'write'));
 $('#btnGoWrite').addEventListener('click', () => setPhase('write'));
+$('#btnFocus').addEventListener('click', () => setFocusMode(!document.body.classList.contains('focus-mode')));
 for (const id of ['#navPrev', '#navNext']) $(id).addEventListener('click', e => { const to = e.currentTarget.dataset.id; if (to) selectItem(to); });
 function moveItem(dir) {
   const to = $(dir < 0 ? '#navPrev' : '#navNext').dataset.id;
@@ -2594,9 +2623,11 @@ document.addEventListener('keydown', e => {
   if (!$('#viewQuiz').hidden) return quizKeydown(e);
   if ($('#viewPractice').hidden) return;
   if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-    const el = document.activeElement;
-    const typing = el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
-    if (!typing && cur.phase !== 'write') { e.preventDefault(); moveItem(e.key === 'ArrowLeft' ? -1 : 1); }
+    if (!isTyping() && cur.phase !== 'write') { e.preventDefault(); moveItem(e.key === 'ArrowLeft' ? -1 : 1); }
+    return;
+  }
+  if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!isTyping() && !isMobile()) { e.preventDefault(); setFocusMode(!document.body.classList.contains('focus-mode')); }
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
