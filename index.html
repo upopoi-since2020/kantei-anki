@@ -58,6 +58,21 @@ body {
 .b-mid { background: var(--mid-bg); color: var(--mid); }
 .b-bad { background: var(--bad-bg); color: var(--bad); }
 .side-empty { color: var(--muted); font-size: 13px; padding: 12px; }
+/* 優先度（A／B／C） */
+.pri { flex: none; display: inline-block; min-width: 16px; text-align: center; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 3px; line-height: 16px; }
+.pri-A { background: var(--bad-bg); color: var(--bad); }
+.pri-B { background: var(--mid-bg); color: var(--mid); }
+.pri-C { background: var(--accent-weak); color: var(--muted); }
+.pri-filter { display: flex; gap: 4px; margin: 0 16px 8px; }
+.pri-filter button { flex: 1; justify-content: center; padding: 3px 0; font-size: 12px; }
+.pri-filter button.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.crumb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.crumb-row .crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pri-set { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.pri-set button { padding: 0 8px; font-size: 12px; font-weight: 700; line-height: 20px; color: var(--muted); }
+.pri-set button.on.pri-A { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+.pri-set button.on.pri-B { background: var(--mid-bg); color: var(--mid); border-color: var(--mid); }
+.pri-set button.on.pri-C { background: var(--accent-weak); color: var(--text); border-color: var(--muted); }
 /* 一覧の折りたたみ（章 → 節 → 項目） */
 .nav-row { display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; border: 0; background: none; color: inherit; border-radius: 8px; cursor: pointer; font: inherit; text-align: left; }
 .nav-row:hover { background: var(--bg); }
@@ -286,6 +301,9 @@ body { -webkit-text-size-adjust: 100%; }
     </div>
     <button id="syncStatus" class="sync-status" title="押すと今すぐ同期"><span class="sync-dot"></span><span class="label">同期：未接続</span></button>
     <input id="search" type="text" placeholder="絞り込み（タイトル・本文）">
+    <div class="pri-filter" id="priFilter" title="優先度で絞り込む">
+      <button data-pf="all">すべて</button><button data-pf="A">Aだけ</button><button data-pf="AB">A・B</button>
+    </div>
     <nav id="itemList"></nav>
   </aside>
 
@@ -294,7 +312,12 @@ body { -webkit-text-size-adjust: 100%; }
     <section id="viewPractice" class="wrap" hidden>
       <div class="practice-head">
         <div>
-          <div class="crumb" id="pCat"></div>
+          <div class="crumb-row">
+            <div class="crumb" id="pCat"></div>
+            <div class="pri-set" id="priSet" title="この項目の優先度（もう一度押すと解除）">
+              <span>優先度</span><button data-p="A">A</button><button data-p="B">B</button><button data-p="C">C</button>
+            </div>
+          </div>
           <h2 id="pTitle"></h2>
         </div>
         <div class="row">
@@ -443,6 +466,11 @@ body { -webkit-text-size-adjust: 100%; }
       <div id="qPlay">
         <div class="row" style="margin-bottom:12px">
           <select id="qRange" title="出題する範囲"></select>
+          <select id="qPri" title="出典の項目の優先度で絞り込む">
+            <option value="all">優先度：すべて</option>
+            <option value="A">優先度：Aだけ</option>
+            <option value="AB">優先度：A・B</option>
+          </select>
           <select id="qOrder" title="出題の順番">
             <option value="seq">順番どおり</option>
             <option value="weak">苦手な問題から</option>
@@ -656,7 +684,7 @@ function blankState(s = {}) {
     // ここから下は端末ごと
     drafts: s.drafts || {},
     tocDrafts: s.tocDrafts || {},    // 範囲#深さ → { 見出しのパス: 書きかけ }
-    settings: Object.assign({ mode: 'strict', lastId: null, fadeOk: false, tocRange: '総論|第１章', tocDepth: 4 }, s.settings || {}),
+    settings: Object.assign({ mode: 'strict', lastId: null, fadeOk: false, tocRange: '総論|第１章', tocDepth: 4, priFilter: 'all', qPri: 'all' }, s.settings || {}),
   };
 }
 function load() {
@@ -1265,7 +1293,7 @@ function selectItem(id) {
   $('#hintBox').hidden = true;
   setPhase(phase);
   revealInNav(it);
-  renderHistory(); renderList(); updateCount(); renderItemNav();
+  renderHistory(); renderList(); updateCount(); renderItemNav(); renderPriSet();
   const row = $('#itemList .item.active');
   if (row) row.scrollIntoView({ block: 'nearest' });
   scrollToTop();
@@ -1421,7 +1449,12 @@ function navTree(items) {
   return [...chapters.values()];
 }
 // 一覧と同じ並び順（「前の項目／次の項目」に使う）
-const navOrder = () => navTree(state.items).flatMap(ch => ch.entries.flatMap(e => (e.item ? [e.item] : e.items)));
+// 優先度（項目の priority：'A'・'B'・'C'。未設定は付けない）。絞り込みは 'all'・'A'（Aだけ）・'AB'（A・B）
+const PRI_SETS = { all: null, A: ['A'], AB: ['A', 'B'] };
+const priOk = (it, f) => { const set = PRI_SETS[f || 'all']; return !set || set.includes(it && it.priority); };
+// 一覧と同じ並び順（優先度の絞り込みも同じ）。all を true にすると絞り込まない
+const navOrder = (all = false) => navTree(all ? state.items : state.items.filter(it => priOk(it, state.settings.priFilter)))
+  .flatMap(ch => ch.entries.flatMap(e => (e.item ? [e.item] : e.items)));
 function secLabel(cat, sec) {
   const [part, chap] = cat.split(/\s+/);
   const n = TOC.find(x => x.lv === 2 && x.part === part && x.chap === chap && x.no === sec);
@@ -1443,7 +1476,8 @@ function navItemRow(it, inSec) {
     ? `<span class="badge ${scoreClass(last.score)}" title="直近の正答率・練習${recs.length}回">${Math.round(last.score)}%</span>`
     : '<span class="badge b-none">未</span>';
   const cls = ['item', inSec ? 'in-sec' : 'nav-l1', isRyuuiItem(it) ? 'ry' : '', it.id === cur.id ? 'active' : ''].filter(Boolean).join(' ');
-  return `<button class="${cls}" data-id="${it.id}"><span class="t" title="${esc(it.title)}">${esc(navName(it, inSec))}</span>${badge}</button>`;
+  const pri = it.priority ? `<span class="pri pri-${it.priority}" title="優先度${it.priority}">${it.priority}</span>` : '';
+  return `<button class="${cls}" data-id="${it.id}">${pri}<span class="t" title="${esc(it.title)}">${esc(navName(it, inSec))}</span>${badge}</button>`;
 }
 // 開いている項目の章・節を開く（ほかの章は閉じる）。開閉の状態は端末ごとに覚える
 function revealInNav(it) {
@@ -1464,7 +1498,9 @@ function toggleNav(key) {
 
 function renderList() {
   const q = $('#search').value.trim();
-  const items = state.items.filter(it => !q || (it.cat + it.title + it.text).includes(q));
+  const pf = state.settings.priFilter || 'all';
+  const items = state.items.filter(it => (!q || (it.cat + it.title + it.text).includes(q)) && priOk(it, pf));
+  for (const b of document.querySelectorAll('#priFilter [data-pf]')) b.classList.toggle('on', b.dataset.pf === pf);
   const open = state.settings.navOpen || {};
   const tocLast = latestTocRecord();
   let html = `<button class="item toc-entry${$('#viewToc').hidden ? '' : ' active'}" data-toc="1"><span class="t">目次</span>` +
@@ -1485,13 +1521,32 @@ function renderList() {
       if (sOpen) for (const it of e.items) html += navItemRow(it, true);
     }
   }
-  if (!items.length) html += `<div class="side-empty">${q ? '該当する項目がありません' : '「登録・管理」から原文を登録してください'}</div>`;
+  if (!items.length) html += `<div class="side-empty">${q || pf !== 'all' ? '該当する項目がありません' : '「登録・管理」から原文を登録してください'}</div>`;
   $('#itemList').innerHTML = html;
 }
 
 // 本文の画面の「前の項目／次の項目」（一覧と同じ順番。章をまたいでも進める）
+// 本文の画面の「優先度 A／B／C」。押すと設定、同じものをもう一度押すと解除。同期される
+function renderPriSet() {
+  const it = getItem(cur.id);
+  for (const b of document.querySelectorAll('#priSet [data-p]')) {
+    const on = !!it && it.priority === b.dataset.p;
+    b.className = on ? `on pri-${b.dataset.p}` : '';
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+function setPriority(p) {
+  const it = getItem(cur.id);
+  if (!it) return;
+  if (it.priority === p) delete it.priority; else it.priority = p;
+  it.updatedAt = Date.now();
+  save(true);
+  renderPriSet(); renderList(); renderItemNav();
+}
+
 function renderItemNav() {
-  const list = navOrder(), i = list.findIndex(it => it.id === cur.id);
+  let list = navOrder(), i = list.findIndex(it => it.id === cur.id);
+  if (i < 0) { list = navOrder(true); i = list.findIndex(it => it.id === cur.id); }  // 絞り込みの外の項目を開いているとき
   const here = getItem(cur.id);
   const label = it => {
     if (it.cat !== here.cat) return `${shortCat(it.cat || '')} ${it.title}`;
@@ -2029,7 +2084,9 @@ function sortedQuestions() {
 }
 function quizFiltered() {
   const r = state.settings.qRange || 'all';
-  return sortedQuestions().filter(q => r === 'all' || (r.startsWith('c|') ? q.cat === r.slice(2) : `t|${q.cat}|${q.title}` === r));
+  return sortedQuestions()
+    .filter(q => r === 'all' || (r.startsWith('c|') ? q.cat === r.slice(2) : `t|${q.cat}|${q.title}` === r))
+    .filter(q => priOk(itemOfQuestion(q), state.settings.qPri));  // 優先度は出典の項目のものを使う
 }
 function buildQuizList() {
   let list = quizFiltered();
@@ -2058,6 +2115,7 @@ function openQuiz() {
   $('#qRange').innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
   $('#qRange').value = state.settings.qRange;
   $('#qOrder').value = state.settings.qOrder || 'seq';
+  $('#qPri').value = state.settings.qPri || 'all';
   $('#qMode').value = state.settings.mode;
   quiz.lap = 1;
   buildQuizList();
@@ -2245,6 +2303,7 @@ function quizAfterRemoteChange() {
 $('#qTabPlay').addEventListener('click', () => setQuizTab('play'));
 $('#qTabList').addEventListener('click', () => setQuizTab('list'));
 $('#qRange').addEventListener('change', e => { state.settings.qRange = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
+$('#qPri').addEventListener('change', e => { state.settings.qPri = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
 $('#qOrder').addEventListener('change', e => { state.settings.qOrder = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
 $('#qMode').addEventListener('change', e => {
   state.settings.mode = e.target.value; $('#mode').value = e.target.value; $('#tocMode').value = e.target.value; save();
@@ -2531,6 +2590,14 @@ $('#emptySample').addEventListener('click', addSample);
 $('#tabRead').addEventListener('click', () => setPhase('read'));
 $('#tabWrite').addEventListener('click', () => setPhase(cur.phase === 'result' ? 'result' : 'write'));
 $('#btnGoWrite').addEventListener('click', () => setPhase('write'));
+$('#priSet').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) setPriority(b.dataset.p); });
+$('#priFilter').addEventListener('click', e => {
+  const b = e.target.closest('[data-pf]');
+  if (!b) return;
+  state.settings.priFilter = b.dataset.pf; save();
+  renderList();
+  if (!$('#viewPractice').hidden) renderItemNav();
+});
 $('#btnFocus').addEventListener('click', () => setFocusMode(!document.body.classList.contains('focus-mode')));
 for (const id of ['#navPrev', '#navNext']) $(id).addEventListener('click', e => { const to = e.currentTarget.dataset.id; if (to) selectItem(to); });
 function moveItem(dir) {
