@@ -73,6 +73,7 @@ body {
 .pri-set button.on.pri-A { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
 .pri-set button.on.pri-B { background: var(--mid-bg); color: var(--mid); border-color: var(--mid); }
 .pri-set button.on.pri-C { background: var(--accent-weak); color: var(--text); border-color: var(--muted); }
+.pri-set.collapsed button:not(.on) { display: none; }
 /* 一覧の折りたたみ（章 → 節 → 項目） */
 .nav-row { display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 8px; border: 0; background: none; color: inherit; border-radius: 8px; cursor: pointer; font: inherit; text-align: left; }
 .nav-row:hover { background: var(--bg); }
@@ -314,7 +315,7 @@ body { -webkit-text-size-adjust: 100%; }
         <div>
           <div class="crumb-row">
             <div class="crumb" id="pCat"></div>
-            <div class="pri-set" id="priSet" title="この項目の優先度（もう一度押すと解除）">
+            <div class="pri-set" id="priSet">
               <span>優先度</span><button data-p="A">A</button><button data-p="B">B</button><button data-p="C">C</button>
             </div>
           </div>
@@ -1293,6 +1294,7 @@ function selectItem(id) {
   $('#hintBox').hidden = true;
   setPhase(phase);
   revealInNav(it);
+  priOpen = false;
   renderHistory(); renderList(); updateCount(); renderItemNav(); renderPriSet();
   const row = $('#itemList .item.active');
   if (row) row.scrollIntoView({ block: 'nearest' });
@@ -1526,11 +1528,20 @@ function renderList() {
 }
 
 // 本文の画面の「前の項目／次の項目」（一覧と同じ順番。章をまたいでも進める）
-// 本文の画面の「優先度 A／B／C」。押すと設定、同じものをもう一度押すと解除。同期される
+// 本文の画面の「優先度 A／B／C」。同期される。
+// 未設定：A・B・C を並べ、1回押せば付く。
+// 設定済み：選んだものだけ表示し、押すと A・B・C が開く。開いた状態で別の文字を押すと変更、同じ文字を押すと解除。
+// どちらでも、押したあとは1つの表示に戻る（別の項目に移ったとき、ほかの場所を押したときも戻る）
+let priOpen = false;
 function renderPriSet() {
   const it = getItem(cur.id);
-  for (const b of document.querySelectorAll('#priSet [data-p]')) {
-    const on = !!it && it.priority === b.dataset.p;
+  const has = !!it && !!it.priority;
+  const box = $('#priSet');
+  box.classList.toggle('collapsed', has && !priOpen);
+  box.title = !has ? 'この項目の優先度を付ける'
+    : priOpen ? '別の文字で変更、同じ文字でもう一度押すと解除' : '押すと優先度を変更・解除できます';
+  for (const b of box.querySelectorAll('[data-p]')) {
+    const on = has && it.priority === b.dataset.p;
     b.className = on ? `on pri-${b.dataset.p}` : '';
     b.setAttribute('aria-pressed', String(on));
   }
@@ -1541,7 +1552,13 @@ function setPriority(p) {
   if (it.priority === p) delete it.priority; else it.priority = p;
   it.updatedAt = Date.now();
   save(true);
+  priOpen = false;
   renderPriSet(); renderList(); renderItemNav();
+}
+function closePriSet() {
+  if (!priOpen) return;
+  priOpen = false;
+  renderPriSet();
 }
 
 function renderItemNav() {
@@ -2590,7 +2607,13 @@ $('#emptySample').addEventListener('click', addSample);
 $('#tabRead').addEventListener('click', () => setPhase('read'));
 $('#tabWrite').addEventListener('click', () => setPhase(cur.phase === 'result' ? 'result' : 'write'));
 $('#btnGoWrite').addEventListener('click', () => setPhase('write'));
-$('#priSet').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) setPriority(b.dataset.p); });
+$('#priSet').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]');
+  if (!b) return;
+  if ($('#priSet').classList.contains('collapsed')) { priOpen = true; renderPriSet(); return; }  // 1つ表示のとき：開くだけ
+  setPriority(b.dataset.p);
+});
+document.addEventListener('click', e => { if (!e.target.closest('#priSet')) closePriSet(); });
 $('#priFilter').addEventListener('click', e => {
   const b = e.target.closest('[data-pf]');
   if (!b) return;
