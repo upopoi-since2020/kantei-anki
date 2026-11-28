@@ -764,8 +764,9 @@ function mergeRecordMap(x = {}, y = {}, resetAt, keep) {
 }
 // 今日の分を決める。
 // questions：対象の章の問題（本文の項目の順 → 答えが本文に出てくる順）。groupOf(q)：出典の項目のキー
+// isWritten(q)：出典の本文の項目に「書く」の記録が1件以上あるか（ある項目の問題だけを新しい問題として出す）
 // skip：この回でとばした問題
-function srsPlan({ questions, qRecords, cfg, now, groupOf, skip = new Set() }) {
+function srsPlan({ questions, qRecords, cfg, now, groupOf, isWritten = () => true, skip = new Set() }) {
   const day = srsDayKey(now), start = srsDayStart(now);
   const info = questions.map(q => {
     const recs = (qRecords[q.id] || []).slice().sort((a, b) => a.at - b.at);
@@ -774,8 +775,8 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, skip = new Set() }) {
     return {
       q, recs, before, today, cardStart,
       dueAtStart: !!cardStart && srsDayKey(+cardStart.due) <= day,   // 今日の始まりの時点で期限が来ている
-      everGood: recs.some(r => srsRating(r, cfg) >= 3),
       lastToday: today.length ? srsRating(today[today.length - 1], cfg) : 0,
+      written: !!isWritten(q),
     };
   });
   const limit = Math.max(1, cfg.daily | 0);
@@ -783,15 +784,10 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, skip = new Set() }) {
   const newAllowed = Math.max(0, limit - dueCount);          // 復習で埋まらなかった分だけ、新しい問題を出す
   const done = info.filter(x => x.today.length).length;     // 今日解いた問題の数（同じ問題は1つと数える）
   const newDone = info.filter(x => x.today.length && !x.before.length).length;
-  // 解禁：項目の順に見て、Good以上を一度も取っていない問題が残っている最初の項目が「今の項目」
-  const groups = [], gi = new Map();
-  for (const x of info) {
-    const k = groupOf(x.q);
-    if (!gi.has(k)) { gi.set(k, groups.length); groups.push([]); }
-    groups[gi.get(k)].push(x);
-  }
-  const curIdx = groups.findIndex(g => g.some(x => !x.everGood));
-  const newQueue = curIdx < 0 ? [] : groups[curIdx].filter(x => !x.recs.length && !skip.has(x.q.id));
+  // 解禁：本文の項目を「書く」で1回でも書いたら、その項目の問題を新しい問題として出す（点数・ヒントは問わない）
+  const groups = new Map();
+  for (const x of info) groups.set(groupOf(x.q), (groups.get(groupOf(x.q)) || false) || x.written);
+  const newQueue = info.filter(x => !x.recs.length && x.written && !skip.has(x.q.id));  // 項目の順・答えの順のまま
   const byRetr = list => list.map(x => ({ x, r: srsRetrievability(x.cardStart || srsReplay(x.recs, cfg), now, cfg) }))
     .sort((a, b) => a.r - b.r).map(o => o.x);
   const reviewQueue = byRetr(info.filter(x => x.dueAtStart && !x.today.length && !skip.has(x.q.id)));  // 思い出せる確率が低い順
@@ -799,27 +795,27 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, skip = new Set() }) {
     .sort((a, b) => a.today[a.today.length - 1].at - b.today[b.today.length - 1].at);
   const newLeft = Math.max(0, newAllowed - newDone);
   const quotaLeft = Math.max(0, limit - done);
-  // 今日このあと出せそうな新しい問題の数（今の項目を Good で終えれば次の項目も解禁される前提。表示の分母に使う）
-  let newPotential = 0;
-  for (let i = Math.max(0, curIdx); curIdx >= 0 && i < groups.length; i++) {
-    newPotential += groups[i].filter(x => !x.recs.length && !skip.has(x.q.id)).length;
-    if (groups[i].some(x => x.recs.length && !x.everGood)) break;  // 答えたが Good を取っていない問題がある項目の先は、今日は解禁されない
-  }
   const fromQuota = quotaLeft > 0 ? (reviewQueue[0] || (newLeft > 0 ? newQueue[0] : null) || null) : null;
   const pick = fromQuota || retryQueue[0] || null;
-  // 「もう1問やる」：期限の来た復習 → Again の出し直し → 今の項目の新しい問題 → 思い出せる確率が低い問題
+  // 「もう1問やる」：期限の来た復習 → Again の出し直し → 書いた項目の新しい問題 → 思い出せる確率が低い問題
   const early = byRetr(info.filter(x => x.recs.length && !x.today.length && !skip.has(x.q.id)));
   const extra = reviewQueue[0] || retryQueue[0] || newQueue[0] || early[0] || null;
   return {
     day, done, limit,
-    total: Math.min(limit, done + reviewQueue.length + Math.min(newLeft, newPotential)),
+    total: Math.min(limit, done + reviewQueue.length + Math.min(newLeft, newQueue.length)),
     pick: pick ? pick.q : null,
     pickIsRetry: !fromQuota && !!pick,
     extra: extra ? extra.q : null,
     newAllowed, dueCount,
-    unlocked: curIdx < 0 ? groups.length : curIdx + 1, groups: groups.length,
+    unlocked: [...groups.values()].filter(Boolean).length, groups: groups.size,
   };
 }
+// 今日の分が0問のときに案内する「次に書くページ」：対象の章のうち、「書く」の記録がまだない最初の項目
+// items：本文の項目（登録の順）。records：項目ID → 「書く」の記録
+function srsNextToWrite(items, cats, records) {
+  return items.find(it => cats.includes(it.cat) && !(records[it.id] || []).length) || null;
+}
+const srsNextPageLabel = it => `次に書くページ：${it.title}`;
 // 画面に出す進み具合。数は「今日の分」だけ（溜まっている総数・期限切れの件数は出さない）
 function srsProgressLabel(plan, { extra = false, retry = false } = {}) {
   if (extra) return '今日の分 完了・もう1問';
@@ -1691,8 +1687,9 @@ function renderList() {
   let html = '';
   if (srsAvailable() && srsTargetQuestions().length) {
     const plan = currentPlan(), fin = !plan.pick || srsCfg().stop === plan.day;
+    const badge = todayIsEmpty(plan) && srsCfg().stop !== plan.day ? '0問' : fin ? '完了' : `${Math.min(plan.done, plan.total)}/${plan.total}`;
     html += `<button class="item toc-entry${!$('#viewQuiz').hidden && quiz.today ? ' active' : ''}" data-today="1"><span class="t">今日の分</span>` +
-      `<span class="badge b-none">${fin ? '完了' : `${Math.min(plan.done, plan.total)}/${plan.total}`}</span></button>`;
+      `<span class="badge b-none">${badge}</span></button>`;
   }
   html += `<button class="item toc-entry${$('#viewToc').hidden ? '' : ' active'}" data-toc="1"><span class="t">目次</span>` +
     (tocLast ? `<span class="badge ${scoreClass(tocLast.score)}" title="直近の目次練習の正答率">${Math.round(tocLast.score)}%</span>` : '<span class="badge b-none">未</span>') +
@@ -2438,14 +2435,20 @@ const srsCfg = () => Object.assign({}, SRS_DEFAULTS, state.srs || {});
 const srsAllCats = () => [...new Set(sortedQuestions().map(q => q.cat))];
 const srsGroupOf = q => { const it = itemOfQuestion(q); return it ? it.id : `${q.cat}|${q.title}`; };
 function srsTargetQuestions() { return srsTargets(sortedQuestions(), srsResolveCats(srsCfg(), srsAllCats())); }
+const srsIsWritten = q => { const it = itemOfQuestion(q); return !!it && (state.records[it.id] || []).length > 0; };
 function currentPlan(skip) {
-  return srsPlan({ questions: srsTargetQuestions(), qRecords: state.qRecords, cfg: srsCfg(), now: Date.now(), groupOf: srsGroupOf, skip });
+  return srsPlan({ questions: srsTargetQuestions(), qRecords: state.qRecords, cfg: srsCfg(), now: Date.now(), groupOf: srsGroupOf, isWritten: srsIsWritten, skip });
 }
+const srsNextPage = () => srsNextToWrite(state.items, srsResolveCats(srsCfg(), srsAllCats()), state.records);
+// 今日の分が0問（解いた問題も、出せる問題もない）か
+const todayIsEmpty = plan => plan.total === 0 && plan.done === 0;
 // 今日の分が残っているか（「今日はここまで」を押した日は残っていない扱い）
 function todayHasWork() {
   if (!srsAvailable() || !state.questions.length) return false;
   const plan = currentPlan();
-  return !!plan.pick && srsCfg().stop !== plan.day;
+  if (srsCfg().stop === plan.day) return false;
+  // 今日の分が0問でも、「次に書くページ」があれば案内する
+  return !!plan.pick || (todayIsEmpty(plan) && !!srsNextPage());
 }
 const isNightNow = () => { const n = srsCfg().night, h = new Date().getHours(); return !!n && (h >= n || h < SRS_DAY_HOUR); };
 
@@ -2483,6 +2486,13 @@ function todayShow() {
   }
   const stopped = srsCfg().stop === plan.day;
   const q = quiz.extra ? plan.extra : (stopped ? null : plan.pick);
+  if (!q && todayIsEmpty(plan) && !stopped && !quiz.extra) {
+    const page = srsNextPage();
+    renderList();
+    return todayMsg('<h3>今日の分はありません</h3>' +
+      (page ? `<p>本文を書くと、その項目の問題が出るようになります。</p><div class="row"><button class="primary" data-today-act="page" data-id="${page.id}">${esc(srsNextPageLabel(page))}</button></div>`
+        : '<p>おつかれさまでした。</p><div class="row"><button data-today-act="home">本文・目次へ</button></div>'));
+  }
   if (!q) {
     const noMore = !plan.extra;
     quiz.extra = false;
@@ -2556,7 +2566,7 @@ function renderSrsSettings() {
     '</div>' +
     '<div class="srs-week"><b>直近7日間の振り返り</b><br>' +
     `上限に達して新しい問題が出なかった日：${week.limited}日<br>` +
-    `解禁済みの項目：${plan.unlocked} / ${plan.groups}</div>` +
+    `解禁済みの項目（書いた項目）：${plan.unlocked} / ${plan.groups}</div>` +
     '<div id="srsMsg" class="msg" style="margin-top:8px"></div>';
 }
 function saveSrsSettings() {
@@ -2704,6 +2714,7 @@ $('#qTodayMsg').addEventListener('click', e => {
   if (act === 'night') { quiz.nightOkDay = srsDayKey(Date.now()); todayShow(); }
   else if (act === 'more') { quiz.extra = true; todayShow(); }
   else if (act === 'home') showHome();
+  else if (act === 'page') { selectItem(b.dataset.id); setPhase('read'); }
 });
 $('#srsCard').addEventListener('change', e => { if (e.target.closest('input, select')) saveSrsSettings(); });
 $('#qTabList').addEventListener('click', () => setQuizTab('list'));

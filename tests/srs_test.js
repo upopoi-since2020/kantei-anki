@@ -9,8 +9,8 @@ const html = await Deno.readTextFile(new URL('index.html', root));
 const begin = html.indexOf('// ==== SRS-CORE BEGIN'), end = html.indexOf('// ==== SRS-CORE END');
 assert(begin > 0 && end > begin, 'SRS-CORE の範囲が見つからない');
 const core = new Function(html.slice(begin, end) +
-  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats };')();
-const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel } = core;
+  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel };')();
+const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel } = core;
 
 const CH5 = '総論 第５章 鑑定評価の基本的事項', CH1 = '総論 第１章 不動産の鑑定評価に関する基本的考察';
 const cfg = { ...SRS_DEFAULTS };
@@ -18,13 +18,15 @@ const at = (m, d, h = 12, mi = 0) => new Date(2026, m - 1, d, h, mi).getTime(); 
 const Q = (id, title, cat = CH5) => ({ id, cat, title, q: `${id}とは何か。`, answer: '…' });
 const groupOf = q => `${q.cat}|${q.title}`;
 const rec = (t, score, hints = 0) => { const r = { at: t, score, hints, miss: 0, extra: 0, mode: 'strict' }; r.autoRating = srsAutoRating(r, cfg); return r; };
-const plan = (questions, qRecords, now, c = cfg) => srsPlan({ questions, qRecords, cfg: c, now, groupOf });
+// written：「書く」の記録がある項目のタイトルの集合。省略したときは、すべての項目を書いたものとする
+const plan = (questions, qRecords, now, c = cfg, written = null) =>
+  srsPlan({ questions, qRecords, cfg: c, now, groupOf, isWritten: q => !written || written.has(q.title) });
 // 今日の分を、出てきた問題に score で答えながら最後まで進める。出た問題の ID を返す
-function runDay(questions, qRecords, start, score = 100) {
+function runDay(questions, qRecords, start, score = 100, written = null) {
   const seen = [];
   let now = start;
   for (let i = 0; i < 100; i++) {
-    const p = plan(questions, qRecords, now);
+    const p = plan(questions, qRecords, now, cfg, written);
     if (!p.pick) break;
     seen.push(p.pick.id);
     (qRecords[p.pick.id] = qRecords[p.pick.id] || []).push(rec(now, score));
@@ -74,19 +76,60 @@ Deno.test('複数の端末の記録をマージしても、状態が一致する
   assertEquals(JSON.stringify(plan(qs, ab, at(12, 20))), JSON.stringify(plan(qs, ba, at(12, 20))));
 });
 
-Deno.test('解禁：今の項目に Good を取っていない問題があるうちは、次の項目の新しい問題が出ない', () => {
-  const qs = [Q('a1', '項目1'), Q('a2', '項目1'), Q('b1', '項目2'), Q('b2', '項目2')];
-  const rs = { a1: [rec(at(12, 1, 9), 100)], a2: [rec(at(12, 1, 9, 5), 90)] };  // a2 は Hard だけ
-  for (let d = 2; d <= 12; d++) {  // 毎日 Hard（90%）で答え続けるあいだは、項目2は出ない
-    const seen = runDay(qs, rs, at(12, d, 9), 90);
-    assert(!seen.includes('b1') && !seen.includes('b2'), `${d}日に項目2の問題が出た：${seen}`);
-    assert(plan(qs, rs, at(12, d, 23)).extra?.id !== 'b1', '「もう1問」で項目2の問題が出た');
-  }
-  rs.a2.push(rec(at(12, 13, 9), 100));  // a2 で Good を取ると、項目2が解禁される
-  const p = plan(qs, rs, at(12, 14, 9));
-  assertEquals(p.unlocked, 2);
-  assert(runDay(qs, rs, at(12, 14, 9)).includes('b1'), '解禁後に項目2の問題が出ない');
+Deno.test('解禁：「書く」の記録がない項目の問題は、新しい問題として出ない', () => {
+  const qs = [Q('a1', '項目1'), Q('a2', '項目1'), Q('b1', '項目2')];
+  const p = plan(qs, {}, at(12, 1, 9), cfg, new Set());   // どの項目も書いていない
+  assertEquals(p.pick, null);
+  assertEquals(p.extra, null);
+  assertEquals(p.total, 0);
+  const seen = runDay(qs, {}, at(12, 1, 9), 100, new Set(['項目1']));  // 項目1だけ書いた
+  assertEquals(seen, ['a1', 'a2']);
+  assert(!seen.includes('b1'));
 });
+
+Deno.test('解禁：1回書いただけ（低い点数）でも、その項目の問題が出るようになる', () => {
+  // 項目の「書く」の記録は、点数・ヒントを問わず「1件以上あるか」だけを見る（isWritten は画面側で records[項目ID].length > 0）
+  const items = [{ id: 'i1', cat: CH5, title: '項目1' }, { id: 'i2', cat: CH5, title: '項目2' }];
+  const records = { i1: [{ at: at(11, 30), score: 12, hints: 5 }] };   // 12%、ヒント5回
+  const isWritten = q => (records[items.find(it => it.title === q.title).id] || []).length > 0;
+  const qs = [Q('a1', '項目1'), Q('b1', '項目2')];
+  const p = srsPlan({ questions: qs, qRecords: {}, cfg, now: at(12, 1, 9), groupOf, isWritten });
+  assertEquals(p.pick.id, 'a1');
+  assertEquals(p.total, 1);
+  // 前回の「Good を取るまで次の項目に進まない」条件はない：項目1で Again のままでも、項目2を書けば出る
+  records.i2 = [{ at: at(12, 1, 8), score: 30, hints: 0 }];
+  const rs = { a1: [rec(at(12, 1, 9), 20)] };
+  const p2 = srsPlan({ questions: qs, qRecords: rs, cfg, now: at(12, 1, 9, 1), groupOf, isWritten });
+  assertEquals(p2.pick.id, 'b1');
+});
+
+Deno.test('解禁：2つの項目を書いた日に、両方の問題が順番どおりに出る', () => {
+  const qs = [Q('a1', '項目1'), Q('a2', '項目1'), Q('b1', '項目2'), Q('b2', '項目2'), Q('c1', '項目3')];
+  const seen = runDay(qs, {}, at(12, 1, 9), 100, new Set(['項目1', '項目2']));
+  assertEquals(seen, ['a1', 'a2', 'b1', 'b2']);  // 項目の順 → 答えの順。書いていない項目3は出ない
+});
+
+Deno.test('今日の分が0問のとき、「次に書くページ」が正しく表示される', () => {
+  const items = [
+    { id: 'x1', cat: CH1, title: '第１節 不動産とその価格' },   // 対象外の章
+    { id: 'i1', cat: CH5, title: '前文' },
+    { id: 'i2', cat: CH5, title: '第１節 冒頭' },
+    { id: 'i3', cat: CH5, title: '第２節 依頼目的' },
+  ];
+  const cats = [CH5];
+  const qs = [Q('a1', '前文'), Q('b1', '第１節 冒頭')];
+  // 前文だけ書いて、その問題も今日はもう解いた → 今日の分は0問ではない
+  let records = { i1: [{ at: at(12, 1, 8), score: 40 }] };
+  // 何も書いていない日 → 0問。対象の章の最初の項目（前文）を案内する
+  const p0 = plan(qs, {}, at(12, 1, 9), cfg, new Set());
+  assertEquals([p0.total, p0.done], [0, 0]);
+  assertEquals(srsNextPageLabel(srsNextToWrite(items, cats, {})), '次に書くページ：前文');
+  // 前文を書いたあとは、次の項目（第１節 冒頭）を案内する。対象外の章の項目は案内しない
+  assertEquals(srsNextToWrite(items, cats, records).id, 'i2');
+  records = { ...records, i2: [{ at: at(12, 1, 8), score: 90 }], i3: [{ at: at(12, 1, 8), score: 90 }] };
+  assertEquals(srsNextToWrite(items, cats, records), null);   // 全部書いたら案内しない
+});
+
 
 Deno.test('上限：復習が5問以上ある日は、新しい問題が出ない', () => {
   const qs = [...Array.from({ length: 6 }, (_, i) => Q('r' + i, '項目1')), Q('n1', '項目2'), Q('n2', '項目2')];
