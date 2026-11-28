@@ -173,6 +173,8 @@ textarea.sheet:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .d-extra { background: var(--extra-bg); color: var(--extra-text); text-decoration: line-through; border-radius: 2px; padding: 0 1px; font-size: .9em; }
 .d-ign { color: var(--muted); }
 .fade-ok .d-ok { opacity: .45; }
+.d-var { text-decoration: underline dotted var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.d-var-note { color: var(--accent); font-size: .8em; }
 #btnWake.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .ryuui { border-left: 2px solid var(--muted); padding-left: 12px; margin: 4px 0; }
 details { margin-top: 14px; }
@@ -202,6 +204,9 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .field { display: block; margin-bottom: 12px; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .field input, .field textarea { width: 100%; }
+.check-row { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; margin-bottom: 12px; }
+.check-row[hidden] { display: none; }
+.check-row input { margin-top: 3px; flex: none; }
 .field textarea, .bulk { font: inherit; font-size: 14px; line-height: 1.7; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 100%; resize: vertical; }
 pre.example { background: var(--bg); padding: 10px 14px; border-radius: 8px; font-size: 13px; margin: 8px 0 12px; white-space: pre-wrap; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -383,6 +388,7 @@ body { -webkit-text-size-adjust: 100%; }
           <span id="legendRyuui"><span class="ryuui" style="padding-left:6px">左の線</span>＝留意事項</span>
           <span><span class="d-miss">赤</span>＝書けなかった・抜けた</span>
           <span><span class="d-extra">取消線</span>＝誤って書いた・余分</span>
+          <span id="legendVar" hidden><span class="d-var">点線</span>＝表記ちがい（正解扱い。〔 〕は書いた表記）</span>
           <span class="spacer"></span>
           <label><input type="checkbox" id="fadeOk"> 正解部分を薄くする</label>
         </div>
@@ -525,6 +531,7 @@ body { -webkit-text-size-adjust: 100%; }
             <div class="legend">
               <span><span class="d-miss">赤</span>＝書けなかった・抜けた</span>
               <span><span class="d-extra">取消線</span>＝誤って書いた・余分</span>
+              <span id="qLegendVar" hidden><span class="d-var">点線</span>＝表記ちがい（正解扱い。〔 〕は書いた表記）</span>
             </div>
             <div id="qDiff" class="sheet q-sheet"></div>
             <div class="rate-box" id="qRateBox">
@@ -560,6 +567,7 @@ body { -webkit-text-size-adjust: 100%; }
           </div>
           <label class="field"><span>答え</span><textarea id="qfAnswer" rows="4"></textarea></label>
           <label class="field"><span>問題文（例：宅地地域とは何か。／宅地の類型を挙げよ。）</span><input id="qfQ" type="text"></label>
+          <label class="check-row" id="qfResetRow" hidden><input type="checkbox" id="qfReset">復習履歴をリセットする（この問題の記録を消し、新しい問題として出し直す）</label>
           <div class="row">
             <button id="qfSave" class="primary">保存</button>
             <button id="qfNew">新規入力に戻す</button>
@@ -654,8 +662,6 @@ body { -webkit-text-size-adjust: 100%; }
         <div class="row">
           <button id="exportBtn">書き出す（.json）</button>
           <label class="button">読み込む<input id="importFile" type="file" accept=".json,application/json" hidden></label>
-          <span class="spacer"></span>
-          <button id="resetRecords" class="danger">記録だけリセット</button>
         </div>
       </div>
     </section>
@@ -747,14 +753,15 @@ function srsResolveCats(cfg, allCats) {
   return Array.isArray(cfg.cats) ? cfg.cats.slice() : allCats.filter(c => c.startsWith(SRS_DEFAULT_CAT));
 }
 const srsTargets = (questions, cats) => questions.filter(q => cats.includes(q.cat));
-// 記録のマージ：両方を合わせる（同じ記録は1つに。評価を選び直した方＝ratedAt が新しい方を残す）。リセットより前の記録は捨てる
-function mergeRecordMap(x = {}, y = {}, resetAt, keep) {
+// 記録のマージ：両方を合わせる（同じ記録は1つに。評価を選び直した方＝ratedAt が新しい方を残す）。
+// リセットより前の記録は捨てる。since(k) を渡すと、キーごとにその時刻より前の記録も捨てる（問題の復習履歴のリセット）
+function mergeRecordMap(x = {}, y = {}, resetAt, keep, since = () => 0) {
   const out = {};
   for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
     if (!keep(k)) continue;
-    const m = new Map();
+    const m = new Map(), cut = Math.max(resetAt || 0, since(k) || 0);
     for (const r of [...(x[k] || []), ...(y[k] || [])]) {
-      if (r.at < resetAt) continue;
+      if (r.at < cut) continue;
       const key = `${r.at}|${r.score}`, prev = m.get(key);
       if (!prev || (r.ratedAt || 0) >= (prev.ratedAt || 0)) m.set(key, r);
     }
@@ -782,8 +789,14 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, isWritten = () => tru
   const limit = Math.max(1, cfg.daily | 0);
   const dueCount = info.filter(x => x.dueAtStart).length;
   const newAllowed = Math.max(0, limit - dueCount);          // 復習で埋まらなかった分だけ、新しい問題を出す
-  const done = info.filter(x => x.today.length).length;     // 今日解いた問題の数（同じ問題は1つと数える）
-  const newDone = info.filter(x => x.today.length && !x.before.length).length;
+  // 今日の分に数えるのは、今日の始まりの時点で期限が来ていた問題と、新しい問題の枠に入る問題
+  // （書いた項目の、今日まで記録がなかった問題。今日はじめて解いた順に枠の数まで）だけ。どの画面で解いたかは問わない。
+  // 期限前の問題を解いた分は、記録には残る（次の復習日も計算し直す）が、今日の分には数えない。同じ問題は1つと数える
+  const newDoneAll = info.filter(x => x.today.length && !x.before.length && x.written)
+    .sort((a, b) => a.today[0].at - b.today[0].at);
+  const counted = new Set([...info.filter(x => x.dueAtStart && x.today.length), ...newDoneAll.slice(0, newAllowed)].map(x => x.q.id));
+  const done = counted.size;
+  const newDone = newDoneAll.length;
   // 解禁：本文の項目を「書く」で1回でも書いたら、その項目の問題を新しい問題として出す（点数・ヒントは問わない）
   const groups = new Map();
   for (const x of info) groups.set(groupOf(x.q), (groups.get(groupOf(x.q)) || false) || x.written);
@@ -791,7 +804,7 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, isWritten = () => tru
   const byRetr = list => list.map(x => ({ x, r: srsRetrievability(x.cardStart || srsReplay(x.recs, cfg), now, cfg) }))
     .sort((a, b) => a.r - b.r).map(o => o.x);
   const reviewQueue = byRetr(info.filter(x => x.dueAtStart && !x.today.length && !skip.has(x.q.id)));  // 思い出せる確率が低い順
-  const retryQueue = info.filter(x => x.lastToday === 1 && !skip.has(x.q.id))                          // 今日 Again だった問題
+  const retryQueue = info.filter(x => counted.has(x.q.id) && x.lastToday === 1 && !skip.has(x.q.id))  // 今日の分で Again だった問題
     .sort((a, b) => a.today[a.today.length - 1].at - b.today[b.today.length - 1].at);
   const newLeft = Math.max(0, newAllowed - newDone);
   const quotaLeft = Math.max(0, limit - done);
@@ -807,6 +820,7 @@ function srsPlan({ questions, qRecords, cfg, now, groupOf, isWritten = () => tru
     pickIsRetry: !fromQuota && !!pick,
     extra: extra ? extra.q : null,
     newAllowed, dueCount,
+    counted: [...counted],
     unlocked: [...groups.values()].filter(Boolean).length, groups: groups.size,
   };
 }
@@ -836,6 +850,57 @@ function srsWeekStats({ questions, qRecords, cfg, now }) {
   }
   return { limited };
 }
+// 同期データのマージ。
+// バックアップを読み込んだ側（replacedAt が新しい側）があれば、合算せずにその側のデータをそのまま採る
+const itemTime = it => it.updatedAt || it.created || 0;
+function mergeDocs(a, b) {
+  const ra = a.replacedAt || 0, rb = b.replacedAt || 0;
+  if (ra !== rb) {
+    const w = ra > rb ? a : b;
+    return {
+      v: 2, items: w.items || [], deleted: w.deleted || {}, records: w.records || {}, tocRecords: w.tocRecords || {},
+      tocStats: w.tocStats || {}, resetAt: w.resetAt || 0, questions: w.questions || [], qRecords: w.qRecords || {},
+      srs: Object.assign({}, SRS_DEFAULTS, w.srs || {}), replacedAt: Math.max(ra, rb),
+    };
+  }
+  const resetAt = Math.max(a.resetAt || 0, b.resetAt || 0);
+  // 項目：新しく更新された方を残す。削除の印の方が新しければ消す
+  const deleted = { ...(a.deleted || {}) };
+  for (const [id, t] of Object.entries(b.deleted || {})) deleted[id] = Math.max(deleted[id] || 0, t);
+  const mergeList = (x = [], y = []) => {
+    const byId = new Map();
+    for (const it of [...x, ...y]) {
+      const prev = byId.get(it.id);
+      if (!prev || itemTime(it) > itemTime(prev)) byId.set(it.id, it);
+    }
+    return [...byId.values()]
+      .filter(it => !(deleted[it.id] >= itemTime(it)))
+      .sort((p, q) => (p.created || 0) - (q.created || 0) || (p.id < q.id ? -1 : 1));
+  };
+  const items = mergeList(a.items, b.items);
+  const questions = mergeList(a.questions, b.questions);
+  const alive = new Set(items.map(it => it.id));
+  const aliveQ = new Set(questions.map(it => it.id));
+  const qCut = new Map(questions.map(q => [q.id, q.histResetAt || 0]));  // 復習履歴をリセットした日時
+  // 記録：両方を合わせる（同じ記録は1つに）。リセットより前の記録は捨てる
+  const records = mergeRecordMap(a.records, b.records, resetAt, id => alive.has(id));
+  const tocRecords = mergeRecordMap(a.tocRecords, b.tocRecords, resetAt, () => true);
+  const qRecords = mergeRecordMap(a.qRecords, b.qRecords, resetAt, id => aliveQ.has(id), id => qCut.get(id));
+  // 目次の正誤回数：端末ごとの値のうち、回数の多い方（＝新しい方）を採る
+  const tocStats = {};
+  for (const d of [a, b]) {
+    if ((d.resetAt || 0) !== resetAt) continue;  // リセット前のデータは使わない
+    for (const [dev, stats] of Object.entries(d.tocStats || {})) {
+      const o = tocStats[dev] || (tocStats[dev] = {});
+      for (const [path, v] of Object.entries(stats)) if (!o[path] || v.t > o[path].t) o[path] = v;
+    }
+  }
+  // 復習の設定：新しく変えた方を採る。「今日はここまで」の日付は新しい方
+  const sa = a.srs || {}, sb = b.srs || {};
+  const srs = Object.assign({}, SRS_DEFAULTS, (sb.updatedAt || 0) > (sa.updatedAt || 0) ? sb : sa);
+  srs.stop = [sa.stop || '', sb.stop || ''].sort().pop();
+  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords, srs, replacedAt: ra };
+}
 // ==== SRS-CORE END ====
 
 function blankState(s = {}) {
@@ -851,16 +916,17 @@ function blankState(s = {}) {
     seen.add(it.created);
   }
   return {
-    // ここから下の9つは同期する
+    // ここから下の10個は同期する
     items,
     deleted: s.deleted || {},        // 削除した項目ID → 削除日時
     records: s.records || {},
     tocRecords: s.tocRecords || {},  // 範囲#深さ → 記録の配列
     tocStats,                        // 端末ID → { 見出しのパス: { t: 解答回数, w: 間違えた回数 } }
     resetAt: s.resetAt || 0,         // 「記録だけリセット」した日時
-    questions: Array.isArray(s.questions) ? s.questions : [],  // 問題 { id, cat, title, q, answer, created, updatedAt }
+    questions: Array.isArray(s.questions) ? s.questions : [],  // 問題 { id, cat, title, q, answer, created, updatedAt, histResetAt? }
     qRecords: s.qRecords || {},      // 問題ID → 記録の配列
     srs: Object.assign({}, SRS_DEFAULTS, s.srs || {}),  // 復習の設定（端末で共通）
+    replacedAt: s.replacedAt || 0,   // バックアップを読み込んで置き換えた日時（古いデータは 0）
     // ここから下は端末ごと
     drafts: s.drafts || {},
     tocDrafts: s.tocDrafts || {},    // 範囲#深さ → { 見出しのパス: 書きかけ }
@@ -890,6 +956,7 @@ const getItem = id => state.items.find(it => it.id === id);
 const cleanText = s => s.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// ==== COMPARE-CORE BEGIN（tests/compare_test.js がこの範囲を切り出してテストする。外で使ってよいのは PUNCT・DIFF_LIMIT・esc だけ） ====
 // ---------- 比較 ----------
 // 判定対象の文字列を作る。空白・改行は常に無視、ゆるいモードでは句読点・括弧も無視。
 // map[k] は seq[k] が元の文字列の何文字目かを指す。
@@ -979,21 +1046,84 @@ function bodyHtml(b) {
   return html;
 }
 
-// blocks を渡すと、留意事項の部分を線付きのブロックで表示する
-function compare(orig, input, mode, blocks = null) {
+// ---------- 表記ゆれ ----------
+// 漢字を開く・閉じるだけの違いは、正解として扱う（本文と問題の答え合わせ。目次では使わない）。
+// 1行が1組。先頭が基準の表記で、組の中のどれを書いても正解扱い（違いは画面に出す）。
+// 活用する語は、語幹だけを書いた組もある（例：「基づ」は 基づく・基づき・基づいて に当たる）。
+// 次は意味が変わることがあるので入れない：とき／時、もの／者／物、こと／事、ところ／所
+const VARIANTS = [
+  // 基準が漢字で書いている語
+  ['及び', 'および'], ['又は', 'または'], ['並びに', 'ならびに'], ['若しくは', 'もしくは'], ['等', 'など'],
+  ['既に', 'すでに'], ['当たっ', 'あたっ'], ['基づ', 'もとづ'], ['係る', 'かかる'], ['極めて', 'きわめて'], ['特に', 'とくに'],
+  ['行う', 'おこなう'], ['行い', 'おこない'], ['行わ', 'おこなわ'], ['行っ', 'おこなっ'], ['行え', 'おこなえ'],
+  ['見込み', 'みこみ'], ['見込ま', 'みこま'], ['必ず', 'かならず'], ['例えば', 'たとえば'], ['概ね', 'おおむね'],
+  // 基準がかなで書いている語
+  ['ただし', '但し'], ['すべて', '全て'], ['なお', '尚'], ['かつ', '且つ'], ['おそれ', '恐れ', '虞'], ['したがって', '従って'],
+  ['すなわち', '即ち'], ['おいて', '於いて'], ['おける', '於ける'], ['ともに', '共に'], ['いずれ', '何れ'], ['およそ', '凡そ'],
+  ['でき', '出来'], ['さらに', '更に'], ['ため', '為'], ['よう', '様'], ['うち', '内'], ['とおり', '通り'], ['ごと', '毎'],
+  ['よる', '因る', '依る', '拠る'], ['よって', '因って', '依って', '拠って'], ['ついて', '就いて'],
+  ['かかわらず', '関わらず', '拘わらず', '拘らず'], ['わたる', '亘る', '渡る'],
+];
+// 1文字目 → [表記の文字の配列, 組の番号] の一覧（長い表記から先に当てる）
+const VARIANT_INDEX = (() => {
+  const m = new Map();
+  VARIANTS.forEach((g, k) => g.forEach(f => {
+    const a = Array.from(f.normalize('NFKC'));
+    if (!m.has(a[0])) m.set(a[0], []);
+    m.get(a[0]).push([a, k]);
+  }));
+  for (const l of m.values()) l.sort((x, y) => y[0].length - x[0].length);
+  return m;
+})();
+// 判定の対象の文字の並び（buildSeq の seq）を、表記ゆれの語は1つのまとまりにした並びにする。
+// k：比べるときの値（表記ゆれの語は組ごとに同じ値）、p0〜p1：seq の範囲
+function variantTokens(seq, on) {
+  const out = [];
+  for (let p = 0; p < seq.length;) {
+    let n = 1, k = seq[p];
+    if (on) {
+      for (const [a, g] of VARIANT_INDEX.get(seq[p]) || []) {
+        if (a.every((c, i) => seq[p + i] === c)) { n = a.length; k = '\u0000' + g; break; }
+      }
+    }
+    out.push({ k, p0: p, p1: p + n });
+    p += n;
+  }
+  return out;
+}
+
+// blocks を渡すと、留意事項の部分を線付きのブロックで表示する。
+// variants を true にすると、表記ゆれ（VARIANTS）を正解として数え、点線と〔書いた表記〕で示す
+function compare(orig, input, mode, blocks = null, variants = false) {
   const A = buildSeq(orig, mode), B = buildSeq(input, mode);
-  const ops = diff(A.seq, B.seq, true);
+  const TA = variantTokens(A.seq, variants), TB = variantTokens(B.seq, variants);
+  const ops = diff(TA.map(t => t.k), TB.map(t => t.k), true);
   const status = new Array(A.chars.length).fill('ign');
   const after = new Map(); // 原文の何文字目の直後に誤記を差し込むか
-  let last = -1, eq = 0, miss = 0, extra = 0;
+  const note = new Map();  // 原文の何文字目の直後に、表記ちがいの〔書いた表記〕を出すか
+  const seqOf = (S, t) => S.seq.slice(t.p0, t.p1).join('');
+  const written = (S, t) => { let x = ''; for (let p = t.p0; p < t.p1; p++) x += S.chars[S.map[p]]; return x; };
+  let last = -1, eq = 0, miss = 0, extra = 0, vari = 0;
   for (const op of ops) {
-    if (op.t === 'eq') { last = A.map[op.ai]; status[last] = 'ok'; eq++; }
-    else if (op.t === 'del') { last = A.map[op.ai]; status[last] = 'miss'; miss++; }
-    else { extra++; after.set(last, (after.get(last) || '') + B.chars[B.map[op.bi]]); }
+    if (op.t === 'eq') {
+      const ta = TA[op.ai], tb = TB[op.bi], same = seqOf(A, ta) === seqOf(B, tb);
+      for (let p = ta.p0; p < ta.p1; p++) status[A.map[p]] = same ? 'ok' : 'var';
+      last = A.map[ta.p1 - 1]; eq += ta.p1 - ta.p0;
+      if (!same) { vari++; note.set(last, written(B, tb)); }
+    } else if (op.t === 'del') {
+      const ta = TA[op.ai];
+      for (let p = ta.p0; p < ta.p1; p++) status[A.map[p]] = 'miss';
+      last = A.map[ta.p1 - 1]; miss += ta.p1 - ta.p0;
+    } else {
+      const tb = TB[op.bi];
+      extra += tb.p1 - tb.p0;
+      after.set(last, (after.get(last) || '') + written(B, tb));
+    }
   }
   const edge = k => blocks && k > 0 && blocks[k] !== blocks[k - 1];
   let html = blocks ? `<div${blocks[0] ? ' class="ryuui"' : ''}>` : '';
   const emitIns = k => { if (after.has(k)) html += `<span class="d-extra">${esc(after.get(k))}</span>`; };
+  const emitNote = k => { if (note.has(k)) html += `<span class="d-var-note">〔${esc(note.get(k))}〕</span>`; };
   emitIns(-1);
   let i = 0;
   while (i < A.chars.length) {
@@ -1002,18 +1132,20 @@ function compare(orig, input, mode, blocks = null) {
     let j = i, buf = '';
     while (j < A.chars.length && status[j] === st && !(j > i && edge(j))) {
       buf += A.chars[j]; j++;
-      if (after.has(j - 1)) break;
+      if (after.has(j - 1) || note.has(j - 1)) break;
     }
     // ブロックの終わりの改行は、ブロックの区切りで改行されるので表示しない
     if (blocks && edge(j) && buf.endsWith('\n')) buf = buf.slice(0, -1);
     html += `<span class="d-${st}">${esc(buf)}</span>`;
+    emitNote(j - 1);
     emitIns(j - 1);
     i = j;
   }
   if (blocks) html += '</div>';
   const total = A.seq.length;
-  return { html, eq, miss, extra, total, score: total ? Math.round(eq / total * 1000) / 10 : 0 };
+  return { html, eq, miss, extra, vari, total, score: total ? Math.round(eq / total * 1000) / 10 : 0 };
 }
+// ==== COMPARE-CORE END ====
 
 // 書いた文章（カーソルより前）が、原文のどこまで進んでいるかを推定する（原文の文字位置を返す）。
 // 1) 書いた文章と「原文の先頭から k 文字目まで」を比べ、書き間違い・抜け・余分の合計（編集距離）が
@@ -1536,7 +1668,7 @@ function doCheck() {
   if (!input.trim()) { $('#input').focus(); return; }
   let res;
   const b = bodyOf(it.text);
-  try { res = compare(b.plain, input, state.settings.mode, b.flags); }
+  try { res = compare(b.plain, input, state.settings.mode, b.flags, true); }
   catch (e) { alert('文章が長すぎて比較できません。項目をいくつかに分けて登録してください。'); return; }
   const rec = {
     at: Date.now(), score: res.score, miss: res.miss, extra: res.extra,
@@ -1560,6 +1692,7 @@ function showResult(res, rec) {
     `抜け <b>${res.miss}</b>`,
     `誤り・余分 <b>${res.extra}</b>`,
   ];
+  if (res.vari) parts.push(`表記ちがい <b>${res.vari}</b>`);
   if (rec) {
     parts.push(`ヒント <b>${rec.hints}</b> 回`);
     if (rec.sec != null) parts.push(`時間 <b>${fmtSec(rec.sec)}</b>`);
@@ -1567,6 +1700,7 @@ function showResult(res, rec) {
   $('#rStats').innerHTML = parts.map(p => `<span>${p}</span>`).join('');
   $('#diffView').innerHTML = res.html;
   $('#legendRyuui').hidden = !res.html.includes('class="ryuui"');
+  $('#legendVar').hidden = !res.vari;
   $('#diffView').classList.toggle('fade-ok', !!state.settings.fadeOk);
   $('#myAnswer').textContent = cur.lastInput;
 }
@@ -1890,8 +2024,10 @@ function importData(file) {
     try {
       const s = JSON.parse(r.result);
       if (!Array.isArray(s.items)) throw new Error();
-      if (!confirm(`${s.items.length}件の項目を読み込みます。今のデータは置き換わります。よろしいですか？`)) return;
-      state = blankState(s); save(true); openManage();
+      if (!confirm(`${s.items.length}件の項目を読み込みます。今のデータは置き換わります。同期している場合は、同期先のデータも置き換わります（もう1台の端末も、次の同期でこの内容になります）。よろしいですか？`)) return;
+      state = blankState(s);
+      state.replacedAt = Date.now();  // 同期では、この日時が新しい側のデータをそのまま採る（合算しない）
+      save(true); openManage();
     } catch (e) { alert('読み込めませんでした。書き出したバックアップファイルを選んでください。'); }
   };
   r.readAsText(file);
@@ -2393,7 +2529,7 @@ function quizCheck() {
   const input = $('#qInput').value;
   if (!input.trim()) { $('#qInput').focus(); return; }
   let res;
-  try { res = compare(q.answer, input, state.settings.mode); }
+  try { res = compare(q.answer, input, state.settings.mode, null, true); }
   catch (e) { alert('答えが長すぎて比較できません。'); return; }
   const rec = {
     at: Date.now(), score: res.score, miss: res.miss, extra: res.extra, hints: quiz.hints, mode: state.settings.mode,
@@ -2411,10 +2547,13 @@ function showQuizResult(res, rec) {
   const q = quiz.list[quiz.pos];
   $('#qScore').innerHTML = `${res.score}<small>%</small>`;
   $('#qScore').style.color = scoreColor(res.score);
-  const parts = [`書けた <b>${res.eq}</b> / ${res.total} 字`, `抜け <b>${res.miss}</b>`, `誤り・余分 <b>${res.extra}</b>`, `ヒント <b>${rec.hints}</b> 回`];
+  const parts = [`書けた <b>${res.eq}</b> / ${res.total} 字`, `抜け <b>${res.miss}</b>`, `誤り・余分 <b>${res.extra}</b>`];
+  if (res.vari) parts.push(`表記ちがい <b>${res.vari}</b>`);
+  parts.push(`ヒント <b>${rec.hints}</b> 回`);
   if (rec.sec != null) parts.push(`時間 <b>${fmtSec(rec.sec)}</b>`);
   $('#qStats').innerHTML = parts.map(p => `<span>${p}</span>`).join('');
   $('#qDiff').innerHTML = res.html;
+  $('#qLegendVar').hidden = !res.vari;
   $('#qSource').textContent = `出典：${q.cat} ＞ ${q.title}`;
   $('#qToBody').hidden = !itemOfQuestion(q);
   renderRate(q, rec);
@@ -2526,7 +2665,7 @@ function renderRate(q, rec) {
     const now = Date.now(), days = Math.round((srsDayStart(+card.due) - srsDayStart(now)) / DAY_MS);
     const d = new Date(srsDayStart(+card.due));
     due = `次の復習：${days <= 0 ? '今日' : days === 1 ? '明日' : `${days}日後`}（${d.getMonth() + 1}/${d.getDate()}）`;
-    if (quiz.today && r === 1) due += '。今日の分の最後にもう一度出します';
+    if (quiz.today && r === 1 && currentPlan().counted.includes(q.id)) due += '。今日の分の最後にもう一度出します';
   }
   $('#qDue').textContent = due + (r !== auto ? '　※評価を変更しました' : '');
 }
@@ -2650,6 +2789,7 @@ function resetQuizForm() {
   $('#qFormTitle').textContent = '問題を追加';
   $('#qfQ').value = ''; $('#qfAnswer').value = '';
   $('#qfDelete').hidden = true;
+  $('#qfResetRow').hidden = true; $('#qfReset').checked = false;
   $('#qfMsg').textContent = '';
   fillQuizItemSelect($('#qfItem').value);
 }
@@ -2662,6 +2802,7 @@ function editQuestion(id) {
   fillQuizItemSelect(it ? it.id : null);
   $('#qfQ').value = q.q; $('#qfAnswer').value = q.answer;
   $('#qfDelete').hidden = false;
+  $('#qfResetRow').hidden = false; $('#qfReset').checked = false;
   $('#qfMsg').textContent = '';
   scrollToTop();
 }
@@ -2671,8 +2812,15 @@ function saveQuestion() {
   if (!it || !text || !answer) { $('#qfMsg').textContent = '出典・答え・問題文をすべて入力してください'; return; }
   const now = Date.now();
   if (quiz.editingId) {
-    Object.assign(state.questions.find(x => x.id === quiz.editingId), { cat: it.cat, title: it.title, q: text, answer, updatedAt: now });
-    $('#qfMsg').textContent = '更新しました';
+    const q = state.questions.find(x => x.id === quiz.editingId);
+    // 復習履歴をリセットする：記録を消し、その日時を問題に残す（同期で、もう1台の端末から古い記録が戻らないように）
+    const n = (state.qRecords[q.id] || []).length;
+    const reset = $('#qfReset').checked;
+    if (reset && n && !confirm(`この問題の復習履歴（${n}回分）を消します。元に戻せません。よろしいですか？`)) return;
+    Object.assign(q, { cat: it.cat, title: it.title, q: text, answer, updatedAt: now });
+    if (reset) { delete state.qRecords[q.id]; q.histResetAt = now; }
+    $('#qfReset').checked = false;
+    $('#qfMsg').textContent = reset ? '更新しました（復習履歴をリセットしました）' : '更新しました';
   } else {
     state.questions.push({ id: 'q' + newId(), cat: it.cat, title: it.title, q: text, answer, created: now, updatedAt: now });
     $('#qfQ').value = ''; $('#qfAnswer').value = '';
@@ -2724,7 +2872,7 @@ $('#qOrder').addEventListener('change', e => { state.settings.qOrder = e.target.
 $('#qMode').addEventListener('change', e => {
   state.settings.mode = e.target.value; $('#mode').value = e.target.value; $('#tocMode').value = e.target.value; save();
   if (quiz.phase === 'result') {  // 判定方法を切り替えて見直す（記録はしない）
-    try { showQuizResult(compare(quiz.list[quiz.pos].answer, quiz.lastInput, state.settings.mode), quiz.lastRec); } catch (err) {}
+    try { showQuizResult(compare(quiz.list[quiz.pos].answer, quiz.lastInput, state.settings.mode, null, true), quiz.lastRec); } catch (err) {}
   }
 });
 let qHintTimer = null;
@@ -2768,7 +2916,7 @@ $('#qTable').addEventListener('click', e => { const b = e.target.closest('[data-
 // 本文・記録を非公開Gistの1ファイルに置き、各端末のデータと合算（マージ）して書き戻す。
 const SYNC_KEY = 'kanteiAnki.sync';   // { token, gistId, lastSync, pending } … この端末の中だけに保存
 const GIST_FILE = 'kantei-anki-data.json';
-const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords', 'srs'];
+const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords', 'srs', 'replacedAt'];
 let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
 let syncState = sync.token ? 'idle' : 'off';
 let syncErr = '', syncing = false, syncAgain = false, syncTimer = null;
@@ -2787,46 +2935,6 @@ function stableStringify(v) {
       .map(k => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
   }
   return JSON.stringify(v);
-}
-
-const itemTime = it => it.updatedAt || it.created || 0;
-function mergeDocs(a, b) {
-  const resetAt = Math.max(a.resetAt || 0, b.resetAt || 0);
-  // 項目：新しく更新された方を残す。削除の印の方が新しければ消す
-  const deleted = { ...(a.deleted || {}) };
-  for (const [id, t] of Object.entries(b.deleted || {})) deleted[id] = Math.max(deleted[id] || 0, t);
-  const mergeList = (x = [], y = []) => {
-    const byId = new Map();
-    for (const it of [...x, ...y]) {
-      const prev = byId.get(it.id);
-      if (!prev || itemTime(it) > itemTime(prev)) byId.set(it.id, it);
-    }
-    return [...byId.values()]
-      .filter(it => !(deleted[it.id] >= itemTime(it)))
-      .sort((p, q) => (p.created || 0) - (q.created || 0) || (p.id < q.id ? -1 : 1));
-  };
-  const items = mergeList(a.items, b.items);
-  const questions = mergeList(a.questions, b.questions);
-  const alive = new Set(items.map(it => it.id));
-  const aliveQ = new Set(questions.map(it => it.id));
-  // 記録：両方を合わせる（同じ記録は1つに）。リセットより前の記録は捨てる
-  const records = mergeRecordMap(a.records, b.records, resetAt, id => alive.has(id));
-  const tocRecords = mergeRecordMap(a.tocRecords, b.tocRecords, resetAt, () => true);
-  const qRecords = mergeRecordMap(a.qRecords, b.qRecords, resetAt, id => aliveQ.has(id));
-  // 目次の正誤回数：端末ごとの値のうち、回数の多い方（＝新しい方）を採る
-  const tocStats = {};
-  for (const d of [a, b]) {
-    if ((d.resetAt || 0) !== resetAt) continue;  // リセット前のデータは使わない
-    for (const [dev, stats] of Object.entries(d.tocStats || {})) {
-      const o = tocStats[dev] || (tocStats[dev] = {});
-      for (const [path, v] of Object.entries(stats)) if (!o[path] || v.t > o[path].t) o[path] = v;
-    }
-  }
-  // 復習の設定：新しく変えた方を採る。「今日はここまで」の日付は新しい方
-  const sa = a.srs || {}, sb = b.srs || {};
-  const srs = Object.assign({}, SRS_DEFAULTS, (sb.updatedAt || 0) > (sa.updatedAt || 0) ? sb : sa);
-  srs.stop = [sa.stop || '', sb.stop || ''].sort().pop();
-  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords, srs };
 }
 
 async function gh(path, opts = {}) {
@@ -3058,7 +3166,7 @@ $('#mode').addEventListener('change', e => {
   $('#tocMode').value = e.target.value; $('#qMode').value = e.target.value;
   if (cur.phase === 'result') { // 判定方法を切り替えて見直す（記録はしない）
     const b = bodyOf(getItem(cur.id).text);
-    try { showResult(compare(b.plain, cur.lastInput, state.settings.mode, b.flags), null); } catch (err) {}
+    try { showResult(compare(b.plain, cur.lastInput, state.settings.mode, b.flags, true), null); } catch (err) {}
   }
 });
 
@@ -3141,11 +3249,6 @@ $('#bulkFile').addEventListener('change', e => {
 });
 $('#exportBtn').addEventListener('click', exportData);
 $('#importFile').addEventListener('change', e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; });
-$('#resetRecords').addEventListener('click', () => {
-  if (!confirm('本文と目次の練習記録をすべて消します（登録した本文は残ります）。よろしいですか？')) return;
-  state.records = {}; state.tocRecords = {}; state.tocStats = {}; state.qRecords = {}; state.resetAt = Date.now();
-  save(true); renderManage(); renderList();
-});
 
 applyModeLabels();
 startApp();

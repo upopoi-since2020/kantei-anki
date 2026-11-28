@@ -9,8 +9,8 @@ const html = await Deno.readTextFile(new URL('index.html', root));
 const begin = html.indexOf('// ==== SRS-CORE BEGIN'), end = html.indexOf('// ==== SRS-CORE END');
 assert(begin > 0 && end > begin, 'SRS-CORE の範囲が見つからない');
 const core = new Function(html.slice(begin, end) +
-  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel };')();
-const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel } = core;
+  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs };')();
+const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs } = core;
 
 const CH5 = '総論 第５章 鑑定評価の基本的事項', CH1 = '総論 第１章 不動産の鑑定評価に関する基本的考察';
 const cfg = { ...SRS_DEFAULTS };
@@ -200,4 +200,92 @@ Deno.test('Again の問題は同じ日の最後にもう一度出るが、上限
   assertEquals(srsProgressLabel(p, { retry: true }), '今日の分 3 / 3・もう一度');
   rs.a.push(rec(t + 240e3, 100));
   assertEquals(plan(qs, rs, t + 300e3).pick, null);
+});
+
+// ---------- 今日の分の数え方（期限が来た問題だけを数える） ----------
+Deno.test('数え方：期限前の問題を「問題」画面で解いても、今日の分の完了数は増えない', () => {
+  const qs = [Q('q1', 'A'), Q('q2', 'A')], rs = { q1: [rec(at(12, 1), 100)] };
+  const before = plan(qs, rs, at(12, 2, 9));
+  assertEquals(before.dueCount, 0);  // 翌日はまだ期限前
+  assertEquals(before.done, 0);
+  rs.q1.push(rec(at(12, 2, 10), 100));  // 「問題」画面で解いた
+  const after = plan(qs, rs, at(12, 2, 11));
+  assertEquals(after.done, 0);
+  assertEquals(after.pick.id, 'q2');  // 新しい問題は今までどおり出る
+  assert(!after.counted.includes('q1'));
+});
+
+Deno.test('数え方：期限前の問題で Again でも、今日の分で出し直さない', () => {
+  const qs = [Q('q1', 'A'), Q('q2', 'A')], rs = { q1: [rec(at(12, 1), 100)] };
+  rs.q1.push(rec(at(12, 2, 10), 40));  // 「問題」画面で解いて Again
+  assertEquals(runDay(qs, rs, at(12, 2, 11)), ['q2']);
+});
+
+Deno.test('数え方：期限が来た問題は、どの画面で解いても数える', () => {
+  const qs = [Q('q1', 'A')], rs = { q1: [rec(at(12, 1), 100)] };
+  const before = plan(qs, rs, at(12, 20, 9));
+  assertEquals(before.dueCount, 1);
+  assertEquals(before.done, 0);
+  rs.q1.push(rec(at(12, 20, 10), 100));  // 「問題」画面で解いた
+  const after = plan(qs, rs, at(12, 20, 11));
+  assertEquals(after.done, 1);
+  assertEquals(after.pick, null);
+  assertEquals(srsProgressLabel(after), '今日の分 1 / 1');
+});
+
+Deno.test('数え方：書いていない項目の新しい問題を解いても数えない', () => {
+  const qs = [Q('q1', 'A'), Q('q2', 'B')], rs = { q2: [rec(at(12, 1, 10), 100)] };
+  const p = plan(qs, rs, at(12, 1, 11), cfg, new Set(['A']));
+  assertEquals(p.done, 0);
+  assertEquals(p.total, 1);
+  assertEquals(p.pick.id, 'q1');
+});
+
+Deno.test('数え方：新しい問題は、新しい問題の枠の数までしか数えない', () => {
+  const qs = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7'].map(id => Q(id, 'A'));
+  const rs = {};
+  qs.forEach((q, i) => { rs[q.id] = [rec(at(12, 1, 10, i), 100)]; });  // 「問題」画面で7問とも解いた
+  const p = plan(qs, rs, at(12, 1, 11));
+  assertEquals(p.done, 5);
+  assertEquals(p.total, 5);
+  assertEquals(p.counted, ['q1', 'q2', 'q3', 'q4', 'q5']);  // 先に解いた5問
+  assertEquals(p.pick, null);
+});
+
+// ---------- 同期：バックアップの読み込みと、問題の復習履歴のリセット ----------
+const doc = o => ({ items: [], deleted: {}, records: {}, tocRecords: {}, tocStats: {}, resetAt: 0, questions: [], qRecords: {}, srs: { ...SRS_DEFAULTS }, replacedAt: 0, ...o });
+const item = (id, t) => ({ id, cat: 'C', title: id, text: '本文', created: t, updatedAt: t });
+
+Deno.test('同期：バックアップを読み込んだ側のデータをそのまま採り、消した項目・記録が戻らない', () => {
+  const backup = doc({ items: [item('i1', 1)], records: { i1: [rec(10, 90)] }, replacedAt: 500 });
+  const other = doc({  // もう1台の端末（読み込み前のデータ。バックアップにない項目・記録がある）
+    items: [item('i1', 1), item('i2', 2)], records: { i1: [rec(10, 90), rec(20, 100)], i2: [rec(30, 80)] },
+    questions: [{ id: 'q1', cat: 'C', title: 'i2', q: '問', answer: '答', created: 3, updatedAt: 3 }], qRecords: { q1: [rec(40, 100)] },
+  });
+  for (const m of [mergeDocs(backup, other), mergeDocs(other, backup)]) {
+    assertEquals(m.items.map(it => it.id), ['i1']);
+    assertEquals(Object.keys(m.records), ['i1']);
+    assertEquals(m.records.i1.length, 1);
+    assertEquals(m.questions, []);
+    assertEquals(m.qRecords, {});
+    assertEquals(m.replacedAt, 500);
+  }
+  // 置き換えたあとは、ふだんどおり合算する（置き換え後の新しい記録は残る）
+  const after = doc({ items: [item('i1', 1)], records: { i1: [rec(10, 90), rec(600, 100)] }, replacedAt: 500 });
+  const m2 = mergeDocs(mergeDocs(backup, other), after);
+  assertEquals(m2.records.i1.map(r => r.at), [10, 600]);
+});
+
+Deno.test('同期：問題の復習履歴をリセットすると、もう1台の端末から古い記録が戻らない', () => {
+  const q = { id: 'q1', cat: 'C', title: 'A', q: '問', answer: '新しい答え', created: 1, updatedAt: 1000, histResetAt: 1000 };
+  const mine = doc({ questions: [q], qRecords: { q1: [rec(1500, 100)] } });  // リセットのあと1回解いた
+  const other = doc({ questions: [{ ...q, answer: '古い答え', updatedAt: 1, histResetAt: undefined }], qRecords: { q1: [rec(100, 50), rec(200, 90)] } });
+  for (const m of [mergeDocs(mine, other), mergeDocs(other, mine)]) {
+    assertEquals(m.qRecords.q1.map(r => r.at), [1500]);
+    assertEquals(m.questions[0].answer, '新しい答え');
+  }
+  // リセットしていない問題の記録は、今までどおり合算する
+  const m3 = mergeDocs(doc({ questions: [{ ...q, histResetAt: undefined }], qRecords: { q1: [rec(100, 50)] } }),
+    doc({ questions: [{ ...q, histResetAt: undefined }], qRecords: { q1: [rec(200, 90)] } }));
+  assertEquals(m3.qRecords.q1.map(r => r.at), [100, 200]);
 });

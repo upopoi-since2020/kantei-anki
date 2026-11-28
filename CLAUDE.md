@@ -31,7 +31,8 @@
 | `sw.js` | Service Worker（オフライン用） |
 | `manifest.webmanifest`, `icons/` | PWA の設定とアイコン |
 | `vendor/ts-fsrs-5.4.2.umd.js`, `vendor/ts-fsrs-LICENSE.txt` | FSRS ライブラリ（MIT）とライセンス |
-| `tests/srs_test.js` | 復習（FSRS）部分のテスト（Deno） |
+| `tests/srs_test.js` | 復習（FSRS）と同期のマージのテスト（Deno） |
+| `tests/compare_test.js` | 答え合わせ（文字単位の比較と表記ゆれ）のテスト（Deno） |
 | `総論第N章.txt` | 本文の登録用ファイル（「まとめて登録」の形式） |
 | `問題_総論第N章.txt` | 問題の登録用ファイル（1行目が `# 問題`） |
 | `tools/` | 登録用ファイルを作る Python スクリプト（PDF の行の取り出し・改行の復元・問題ファイルの生成） |
@@ -56,16 +57,18 @@
   - `tocRecords`：`範囲#深さ` → 目次の記録の配列
   - `tocStats`：端末ID → { 見出しのパス: { t: 解答回数, w: 間違えた回数 } }
   - `resetAt`：「記録だけリセット」した日時
-  - `questions`：問題 `{ id, cat, title, q, answer, created, updatedAt }`（`cat`・`title` で出典の項目とつなぐ）
+  - `questions`：問題 `{ id, cat, title, q, answer, created, updatedAt, histResetAt? }`（`cat`・`title` で出典の項目とつなぐ。`histResetAt` は復習履歴をリセットした日時）
   - `qRecords`：問題 ID → 記録の配列（本文の記録の形に `autoRating`、選び直したときは `rating`・`ratedAt` が付く）
   - `srs`：復習の設定 `{ retention, again, good, daily, night, cats, updatedAt, stop }`
+  - `replacedAt`：バックアップを読み込んで置き換えた日時（古いデータは 0）
 - 端末ごとのもの：`drafts`（本文の書きかけ）、`tocDrafts`（目次の書きかけ）、`settings`（判定方法・最後に開いた画面・絞り込み・一覧の開閉など）
 
 同期（GitHub Gist）：
 - 非公開 Gist の `kantei-anki-data.json` 1ファイルに `{ v: 2, ...SYNC_FIELDS }` を、キーの順をそろえた JSON（`stableStringify`）で置く
 - 同期のたびに Gist を読み、`mergeDocs()` で手元と合わせてから書き戻す
+  - `replacedAt` が違うときは、新しい側をそのまま採る（バックアップの読み込みは合算しない）
   - 項目・問題：`updatedAt` が新しい方。削除の印の方が新しければ消す
-  - 記録：両方を合わせる（`at` と `score` が同じものは1つ。`ratedAt` が新しい方を残す）。`resetAt` より前は捨てる
+  - 記録：両方を合わせる（`at` と `score` が同じものは1つ。`ratedAt` が新しい方を残す）。`resetAt` より前と、問題ごとの `histResetAt` より前は捨てる
   - 復習の設定：`updatedAt` が新しい方。`stop` は日付が新しい方
 - 変更から2秒後・アプリに戻ったとき・電波が戻ったときに同期する
 
@@ -73,10 +76,11 @@ FSRS のカードの状態は保存しない。`qRecords` を時刻順に再生�
 
 ## テスト
 ```
-TZ=Asia/Tokyo deno test --allow-read tests/srs_test.js
+TZ=Asia/Tokyo deno test --allow-read tests/
 ```
-- `index.html` の `// ==== SRS-CORE BEGIN` 〜 `// ==== SRS-CORE END` の範囲を切り出してテストする
-- この範囲の中のコードは、範囲の外の変数・関数・DOM に触らないこと（触るとテストで動かなくなる）
+- `index.html` の次の範囲を切り出してテストする。範囲の中のコードは、範囲の外の変数・関数・DOM に触らないこと（触るとテストで動かなくなる）
+  - `// ==== SRS-CORE BEGIN` 〜 `END`：今日の分の計算（FSRS）と同期のマージ（`mergeDocs`）
+  - `// ==== COMPARE-CORE BEGIN` 〜 `END`：答え合わせの比較と表記ゆれの対応表（`VARIANTS`）。外から使ってよいのは `PUNCT`・`DIFF_LIMIT`・`esc` だけ
 - 画面の確認は、ローカルで `python3 -m http.server` を立ててブラウザで開く
 
 ## 作業ルール
@@ -85,7 +89,7 @@ TZ=Asia/Tokyo deno test --allow-read tests/srs_test.js
 3. 保存データの形式（`localStorage` の `state`、Gist の同期データ、バックアップの JSON）を変える場合は、既存のデータを失わない移行処理を必ず入れる
    - 読み込み時の移行は `blankState()` に書く（バックアップの読み込みも `blankState()` を通る）
    - 同期では古い形式の端末と新しい形式の端末が混ざるので、`mergeDocs()` でも両方の形式を扱えるようにする
-   - 同期するフィールドを増やすときは `SYNC_FIELDS`・`blankState()`・`mergeDocs()` の3か所をそろえる
+   - 同期するフィールドを増やすときは `SYNC_FIELDS`・`blankState()`・`mergeDocs()`（置き換えの分岐を含む）の3か所をそろえる
 
 ## これまでの取り決め
 - 返答・コメント・画面の文言は日本語。画面の文言は短く、専門用語を避ける
