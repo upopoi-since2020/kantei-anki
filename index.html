@@ -67,6 +67,24 @@ body {
 .pri-filter { display: flex; gap: 4px; margin: 0 16px 8px; }
 .pri-filter button { flex: 1; justify-content: center; padding: 3px 0; font-size: 12px; }
 .pri-filter button.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* 今日の分（復習） */
+.rate-box { margin: 14px 0 4px; }
+.rate-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.rate-row .lbl { font-size: 13px; color: var(--muted); margin-right: 2px; }
+.rate-row button { min-width: 64px; justify-content: center; flex-direction: column; line-height: 1.2; padding: 5px 10px; }
+.rate-row button small { font-size: 10px; color: var(--muted); font-weight: 400; }
+.rate-row button.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.rate-due { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.today-msg { text-align: center; padding: 28px 16px; }
+.today-msg h3 { font-size: 20px; margin: 0 0 8px; }
+.today-msg p { color: var(--muted); margin: 0 0 18px; }
+.today-msg .row { justify-content: center; }
+.srs-cats { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; font-size: 14px; }
+.srs-cats label { display: flex; gap: 6px; align-items: center; }
+.srs-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; font-size: 14px; margin: 10px 0; }
+.srs-grid input[type=number] { width: 80px; }
+.srs-week { font-size: 14px; background: var(--accent-weak); border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.srs-week b { font-weight: 600; }
 .crumb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .crumb-row .crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pri-set { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -456,17 +474,17 @@ body { -webkit-text-size-adjust: 100%; }
     <section id="viewQuiz" class="wrap" hidden>
       <div class="practice-head">
         <div>
-          <div class="crumb">基準・留意事項から</div>
-          <h2>問題</h2>
+          <div class="crumb" id="qCrumb">基準・留意事項から</div>
+          <h2 id="qH2">問題</h2>
         </div>
-        <div class="tabs">
+        <div class="tabs" id="qTabs">
           <button id="qTabPlay">解く</button>
           <button id="qTabList">一覧・追加</button>
         </div>
       </div>
 
       <div id="qPlay">
-        <div class="row" style="margin-bottom:12px">
+        <div class="row" id="qControls" style="margin-bottom:12px">
           <select id="qRange" title="出題する範囲"></select>
           <select id="qPri" title="出典の項目の優先度で絞り込む">
             <option value="all">優先度：すべて</option>
@@ -483,6 +501,7 @@ body { -webkit-text-size-adjust: 100%; }
             <option value="loose">判定：ゆるい（句読点・括弧を無視）</option>
           </select>
         </div>
+        <div id="qTodayMsg" class="card today-msg" hidden></div>
         <div id="qEmpty" class="card muted" hidden>この範囲には問題がありません。「一覧・追加」から問題を作るか、「登録・管理」で問題ファイルを登録してください。</div>
         <div id="qCard">
           <div class="q-meta"><span id="qProgress"></span><span id="qLast"></span></div>
@@ -508,10 +527,21 @@ body { -webkit-text-size-adjust: 100%; }
               <span><span class="d-extra">取消線</span>＝誤って書いた・余分</span>
             </div>
             <div id="qDiff" class="sheet q-sheet"></div>
+            <div class="rate-box" id="qRateBox">
+              <div class="rate-row" id="qRate">
+                <span class="lbl">評価</span>
+                <button data-r="1">Again<small>もう一度</small></button>
+                <button data-r="2">Hard<small>難しい</small></button>
+                <button data-r="3">Good<small>正解</small></button>
+                <button data-r="4">Easy<small>簡単</small></button>
+              </div>
+              <div class="rate-due" id="qDue"></div>
+            </div>
             <div class="q-source" id="qSource"></div>
             <div class="toolbar sticky-bar">
               <button id="qToBody">本文を練習</button>
               <span class="spacer"></span>
+              <button id="qStop" hidden>今日はここまで</button>
               <button id="qRetry">もう一度</button>
               <button id="qNext" class="primary">次の問題 <kbd>⌘↩</kbd></button>
             </div>
@@ -589,6 +619,11 @@ body { -webkit-text-size-adjust: 100%; }
         </table>
       </div>
 
+      <div class="card" id="srsCard">
+        <h3>復習（今日の分）</h3>
+        <div id="srsBody"></div>
+      </div>
+
       <div class="card" id="syncCard">
         <h3>同期（GitHub Gist）</h3>
         <div id="syncOff">
@@ -643,6 +678,7 @@ body { -webkit-text-size-adjust: 100%; }
   </main>
 </div>
 
+<script src="vendor/ts-fsrs-5.4.2.umd.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -661,6 +697,151 @@ const DEVICE = (() => {
   } catch (e) { return 'd-local'; }
 })();
 
+// ==== SRS-CORE BEGIN（tests/srs_test.js がこの範囲を切り出してテストする。外の変数には触らない） ====
+// 復習の設定。Mac と iPhone で共通（同期する）。stop は「今日はここまで」を押した日（午前4時区切りの日付）
+const SRS_DEFAULTS = { retention: 0.85, again: 85, good: 95, daily: 5, night: 21, cats: null, updatedAt: 0, stop: '' };
+const SRS_DEFAULT_CAT = '総論 第５章';  // cats が未設定のときは、この文字で始まる章だけを対象にする
+const SRS_DAY_HOUR = 4;                // 日付の切り替えは午前4時
+const DAY_MS = 864e5;
+const pad2 = n => String(n).padStart(2, '0');
+// 午前4時区切りの日付（'2026-12-01' の形）
+function srsDayKey(t) {
+  const d = new Date(t - SRS_DAY_HOUR * 3600e3);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+// その日の始まり（午前4時）の時刻
+function srsDayStart(t) {
+  const d = new Date(t - SRS_DAY_HOUR * 3600e3);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), SRS_DAY_HOUR).getTime();
+}
+// 採点 → 評価（1:Again 2:Hard 3:Good。Easy(4) は自動では付けない）
+function srsAutoRating(rec, cfg) {
+  if (rec.score < cfg.again) return 1;
+  if (rec.score < cfg.good || (rec.hints || 0) > 0) return 2;
+  return 3;
+}
+// 記録の評価：自分で選んだもの → 記録したときの自動の評価 → （古い記録）今の設定で自動の評価
+const srsRating = (rec, cfg) => rec.rating || rec.autoRating || srsAutoRating(rec, cfg);
+const srsSchedulers = new Map();
+function srsScheduler(retention) {
+  let f = srsSchedulers.get(retention);
+  if (!f) {
+    // 短期の学習ステップは使わない（Again の出し直しは「今日の分」の最後に回す）。乱数のゆらぎも使わない
+    f = FSRS.fsrs(FSRS.generatorParameters({ request_retention: retention, enable_fuzz: false, enable_short_term: false }));
+    srsSchedulers.set(retention, f);
+  }
+  return f;
+}
+// 記録を時刻順に再生して、カードの状態を計算する（状態は保存しない。記録が同じなら必ず同じ結果）
+function srsReplay(recs, cfg) {
+  if (!recs || !recs.length) return null;
+  const f = srsScheduler(cfg.retention);
+  const sorted = recs.slice().sort((a, b) => a.at - b.at || a.score - b.score);
+  let card = FSRS.createEmptyCard(new Date(sorted[0].at));
+  for (const r of sorted) card = f.next(card, new Date(r.at), srsRating(r, cfg)).card;
+  return card;
+}
+const srsRetrievability = (card, now, cfg) => srsScheduler(cfg.retention).get_retrievability(card, new Date(now), false);
+// 対象の章（未設定なら「総論 第５章」で始まる章）
+function srsResolveCats(cfg, allCats) {
+  return Array.isArray(cfg.cats) ? cfg.cats.slice() : allCats.filter(c => c.startsWith(SRS_DEFAULT_CAT));
+}
+const srsTargets = (questions, cats) => questions.filter(q => cats.includes(q.cat));
+// 記録のマージ：両方を合わせる（同じ記録は1つに。評価を選び直した方＝ratedAt が新しい方を残す）。リセットより前の記録は捨てる
+function mergeRecordMap(x = {}, y = {}, resetAt, keep) {
+  const out = {};
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    if (!keep(k)) continue;
+    const m = new Map();
+    for (const r of [...(x[k] || []), ...(y[k] || [])]) {
+      if (r.at < resetAt) continue;
+      const key = `${r.at}|${r.score}`, prev = m.get(key);
+      if (!prev || (r.ratedAt || 0) >= (prev.ratedAt || 0)) m.set(key, r);
+    }
+    if (m.size) out[k] = [...m.values()].sort((p, q) => p.at - q.at);
+  }
+  return out;
+}
+// 今日の分を決める。
+// questions：対象の章の問題（本文の項目の順 → 答えが本文に出てくる順）。groupOf(q)：出典の項目のキー
+// skip：この回でとばした問題
+function srsPlan({ questions, qRecords, cfg, now, groupOf, skip = new Set() }) {
+  const day = srsDayKey(now), start = srsDayStart(now);
+  const info = questions.map(q => {
+    const recs = (qRecords[q.id] || []).slice().sort((a, b) => a.at - b.at);
+    const before = recs.filter(r => r.at < start), today = recs.filter(r => r.at >= start);
+    const cardStart = srsReplay(before, cfg);
+    return {
+      q, recs, before, today, cardStart,
+      dueAtStart: !!cardStart && srsDayKey(+cardStart.due) <= day,   // 今日の始まりの時点で期限が来ている
+      everGood: recs.some(r => srsRating(r, cfg) >= 3),
+      lastToday: today.length ? srsRating(today[today.length - 1], cfg) : 0,
+    };
+  });
+  const limit = Math.max(1, cfg.daily | 0);
+  const dueCount = info.filter(x => x.dueAtStart).length;
+  const newAllowed = Math.max(0, limit - dueCount);          // 復習で埋まらなかった分だけ、新しい問題を出す
+  const done = info.filter(x => x.today.length).length;     // 今日解いた問題の数（同じ問題は1つと数える）
+  const newDone = info.filter(x => x.today.length && !x.before.length).length;
+  // 解禁：項目の順に見て、Good以上を一度も取っていない問題が残っている最初の項目が「今の項目」
+  const groups = [], gi = new Map();
+  for (const x of info) {
+    const k = groupOf(x.q);
+    if (!gi.has(k)) { gi.set(k, groups.length); groups.push([]); }
+    groups[gi.get(k)].push(x);
+  }
+  const curIdx = groups.findIndex(g => g.some(x => !x.everGood));
+  const newQueue = curIdx < 0 ? [] : groups[curIdx].filter(x => !x.recs.length && !skip.has(x.q.id));
+  const byRetr = list => list.map(x => ({ x, r: srsRetrievability(x.cardStart || srsReplay(x.recs, cfg), now, cfg) }))
+    .sort((a, b) => a.r - b.r).map(o => o.x);
+  const reviewQueue = byRetr(info.filter(x => x.dueAtStart && !x.today.length && !skip.has(x.q.id)));  // 思い出せる確率が低い順
+  const retryQueue = info.filter(x => x.lastToday === 1 && !skip.has(x.q.id))                          // 今日 Again だった問題
+    .sort((a, b) => a.today[a.today.length - 1].at - b.today[b.today.length - 1].at);
+  const newLeft = Math.max(0, newAllowed - newDone);
+  const quotaLeft = Math.max(0, limit - done);
+  // 今日このあと出せそうな新しい問題の数（今の項目を Good で終えれば次の項目も解禁される前提。表示の分母に使う）
+  let newPotential = 0;
+  for (let i = Math.max(0, curIdx); curIdx >= 0 && i < groups.length; i++) {
+    newPotential += groups[i].filter(x => !x.recs.length && !skip.has(x.q.id)).length;
+    if (groups[i].some(x => x.recs.length && !x.everGood)) break;  // 答えたが Good を取っていない問題がある項目の先は、今日は解禁されない
+  }
+  const fromQuota = quotaLeft > 0 ? (reviewQueue[0] || (newLeft > 0 ? newQueue[0] : null) || null) : null;
+  const pick = fromQuota || retryQueue[0] || null;
+  // 「もう1問やる」：期限の来た復習 → Again の出し直し → 今の項目の新しい問題 → 思い出せる確率が低い問題
+  const early = byRetr(info.filter(x => x.recs.length && !x.today.length && !skip.has(x.q.id)));
+  const extra = reviewQueue[0] || retryQueue[0] || newQueue[0] || early[0] || null;
+  return {
+    day, done, limit,
+    total: Math.min(limit, done + reviewQueue.length + Math.min(newLeft, newPotential)),
+    pick: pick ? pick.q : null,
+    pickIsRetry: !fromQuota && !!pick,
+    extra: extra ? extra.q : null,
+    newAllowed, dueCount,
+    unlocked: curIdx < 0 ? groups.length : curIdx + 1, groups: groups.length,
+  };
+}
+// 画面に出す進み具合。数は「今日の分」だけ（溜まっている総数・期限切れの件数は出さない）
+function srsProgressLabel(plan, { extra = false, retry = false } = {}) {
+  if (extra) return '今日の分 完了・もう1問';
+  const n = Math.min(plan.done, plan.total);
+  return `今日の分 ${n} / ${plan.total}` + (retry ? '・もう一度' : '');
+}
+// 振り返り（直近7日間）：上限に達して新しい問題が出なかった日数
+function srsWeekStats({ questions, qRecords, cfg, now }) {
+  const limit = Math.max(1, cfg.daily | 0);
+  let limited = 0;
+  for (let i = 0; i < 7; i++) {
+    const start = srsDayStart(now) - i * DAY_MS, day = srsDayKey(start);
+    const due = questions.filter(q => {
+      const card = srsReplay((qRecords[q.id] || []).filter(r => r.at < start), cfg);
+      return card && srsDayKey(+card.due) <= day;
+    }).length;
+    if (due >= limit) limited++;
+  }
+  return { limited };
+}
+// ==== SRS-CORE END ====
+
 function blankState(s = {}) {
   let tocStats = s.tocStats || {};
   // 旧形式（見出しのパス → 回数）は、この端末の分として引き継ぐ
@@ -674,7 +855,7 @@ function blankState(s = {}) {
     seen.add(it.created);
   }
   return {
-    // ここから下の8つは同期する
+    // ここから下の9つは同期する
     items,
     deleted: s.deleted || {},        // 削除した項目ID → 削除日時
     records: s.records || {},
@@ -683,6 +864,7 @@ function blankState(s = {}) {
     resetAt: s.resetAt || 0,         // 「記録だけリセット」した日時
     questions: Array.isArray(s.questions) ? s.questions : [],  // 問題 { id, cat, title, q, answer, created, updatedAt }
     qRecords: s.qRecords || {},      // 問題ID → 記録の配列
+    srs: Object.assign({}, SRS_DEFAULTS, s.srs || {}),  // 復習の設定（端末で共通）
     // ここから下は端末ごと
     drafts: s.drafts || {},
     tocDrafts: s.tocDrafts || {},    // 範囲#深さ → { 見出しのパス: 書きかけ }
@@ -1506,10 +1688,16 @@ function renderList() {
   for (const b of document.querySelectorAll('#priFilter [data-pf]')) b.classList.toggle('on', b.dataset.pf === pf);
   const open = state.settings.navOpen || {};
   const tocLast = latestTocRecord();
-  let html = `<button class="item toc-entry${$('#viewToc').hidden ? '' : ' active'}" data-toc="1"><span class="t">目次</span>` +
+  let html = '';
+  if (srsAvailable() && srsTargetQuestions().length) {
+    const plan = currentPlan(), fin = !plan.pick || srsCfg().stop === plan.day;
+    html += `<button class="item toc-entry${!$('#viewQuiz').hidden && quiz.today ? ' active' : ''}" data-today="1"><span class="t">今日の分</span>` +
+      `<span class="badge b-none">${fin ? '完了' : `${Math.min(plan.done, plan.total)}/${plan.total}`}</span></button>`;
+  }
+  html += `<button class="item toc-entry${$('#viewToc').hidden ? '' : ' active'}" data-toc="1"><span class="t">目次</span>` +
     (tocLast ? `<span class="badge ${scoreClass(tocLast.score)}" title="直近の目次練習の正答率">${Math.round(tocLast.score)}%</span>` : '<span class="badge b-none">未</span>') +
     '</button>' +
-    `<button class="item toc-entry${$('#viewQuiz').hidden ? '' : ' active'}" data-quiz="1"><span class="t">問題</span>` +
+    `<button class="item toc-entry${$('#viewQuiz').hidden || quiz.today ? '' : ' active'}" data-quiz="1"><span class="t">問題</span>` +
     `<span class="badge b-none" title="登録されている問題の数">${state.questions.length}問</span></button>`;
   for (const ch of navTree(items)) {
     const chOpen = !!q || !!open['c:' + ch.cat];  // 絞り込み中は、該当する章・節をすべて開く
@@ -1595,6 +1783,7 @@ function resetForm() {
   $('#fMsg').textContent = '';
 }
 function renderManage() {
+  renderSrsSettings();
   const cats = [...new Set(state.items.map(it => it.cat).filter(Boolean))];
   $('#catList').innerHTML = cats.map(c => `<option value="${esc(c)}">`).join('');
   $('#manageTable').innerHTML = state.items.length
@@ -2121,6 +2310,9 @@ function buildQuizList() {
 
 function openQuiz() {
   showView('quiz');
+  quiz.today = false; quiz.extra = false;
+  applyQuizMode();
+  $('#qNext').innerHTML = '次の問題 <kbd>⌘↩</kbd>';
   state.settings.lastId = QUIZ_ID; save();
   const opts = [['all', 'すべての問題']];
   const seen = new Set();
@@ -2151,12 +2343,17 @@ function setQuizTab(tab) {
 }
 
 function showQuestion() {
+  if (quiz.today) return todayShow();
+  $('#qTodayMsg').hidden = true;
   const q = quiz.list[quiz.pos];
   $('#qEmpty').hidden = !!q;
   $('#qCard').hidden = !q;
   if (!q) return;
-  Object.assign(quiz, { phase: 'write', hints: 0, hint: null, startedAt: null, lastInput: '', lastRec: null });
   $('#qProgress').textContent = `${quiz.pos + 1} / ${quiz.list.length}${quiz.lap > 1 ? `（${quiz.lap}周目）` : ''}`;
+  renderQuestionCard(q);
+}
+function renderQuestionCard(q) {
+  Object.assign(quiz, { phase: 'write', hints: 0, hint: null, startedAt: null, lastInput: '', lastRec: null });
   renderQuizLast(q);
   $('#qText').textContent = q.q;
   $('#qInput').value = '';
@@ -2205,6 +2402,7 @@ function quizCheck() {
     at: Date.now(), score: res.score, miss: res.miss, extra: res.extra, hints: quiz.hints, mode: state.settings.mode,
     sec: quiz.startedAt ? Math.round((Date.now() - quiz.startedAt) / 1000) : null,
   };
+  rec.autoRating = srsAutoRating(rec, srsCfg());
   (state.qRecords[q.id] = state.qRecords[q.id] || []).push(rec);
   save(true);
   Object.assign(quiz, { phase: 'result', lastInput: input, lastRec: rec });
@@ -2222,18 +2420,187 @@ function showQuizResult(res, rec) {
   $('#qDiff').innerHTML = res.html;
   $('#qSource').textContent = `出典：${q.cat} ＞ ${q.title}`;
   $('#qToBody').hidden = !itemOfQuestion(q);
+  renderRate(q, rec);
   $('#qWrite').hidden = true;
   $('#qResult').hidden = false;
 }
 function quizNext() {
+  if (quiz.today) { todayShow(); scrollToTop(); return; }
   quiz.pos++;
   if (quiz.pos >= quiz.list.length) { quiz.lap++; buildQuizList(); }  // 一周したら並べ直して最初から
   showQuestion();
   scrollToTop();
 }
 
+// ---------- 今日の分（FSRS による復習） ----------
+const srsAvailable = () => typeof FSRS !== 'undefined';
+const srsCfg = () => Object.assign({}, SRS_DEFAULTS, state.srs || {});
+const srsAllCats = () => [...new Set(sortedQuestions().map(q => q.cat))];
+const srsGroupOf = q => { const it = itemOfQuestion(q); return it ? it.id : `${q.cat}|${q.title}`; };
+function srsTargetQuestions() { return srsTargets(sortedQuestions(), srsResolveCats(srsCfg(), srsAllCats())); }
+function currentPlan(skip) {
+  return srsPlan({ questions: srsTargetQuestions(), qRecords: state.qRecords, cfg: srsCfg(), now: Date.now(), groupOf: srsGroupOf, skip });
+}
+// 今日の分が残っているか（「今日はここまで」を押した日は残っていない扱い）
+function todayHasWork() {
+  if (!srsAvailable() || !state.questions.length) return false;
+  const plan = currentPlan();
+  return !!plan.pick && srsCfg().stop !== plan.day;
+}
+const isNightNow = () => { const n = srsCfg().night, h = new Date().getHours(); return !!n && (h >= n || h < SRS_DAY_HOUR); };
+
+function openToday() {
+  showView('quiz');
+  setMobileTitle('今日の分');
+  Object.assign(quiz, { today: true, extra: false, skip: new Set() });
+  applyQuizMode();
+  setQuizTab('play');
+  renderList();
+}
+// 問題の画面を「今日の分」用と通常用で切り替える
+function applyQuizMode() {
+  const t = !!quiz.today;
+  $('#qCrumb').textContent = t ? '復習' : '基準・留意事項から';
+  $('#qH2').textContent = t ? '今日の分' : '問題';
+  $('#qTabs').hidden = t;
+  $('#qControls').hidden = t;
+  $('#qStop').hidden = !t;
+  $('#qRetry').hidden = t;
+  $('#qSkip').textContent = 'とばす';
+}
+function todayMsg(html) {
+  quiz.phase = 'msg';
+  $('#qCard').hidden = true; $('#qEmpty').hidden = true;
+  $('#qTodayMsg').innerHTML = html;
+  $('#qTodayMsg').hidden = false;
+}
+function todayShow() {
+  if (!srsAvailable()) return todayMsg('<h3>復習の機能を読み込めませんでした</h3><p>通信できる場所でアプリを開き直してください。</p>');
+  const plan = currentPlan(quiz.skip);
+  if (quiz.nightOkDay !== plan.day && isNightNow() && !quiz.extra && plan.pick && srsCfg().stop !== plan.day) {
+    return todayMsg('<h3>夜はお休み</h3><p>今日の分は終わったことにして大丈夫です。</p>' +
+      '<div class="row"><button data-today-act="night">それでもやる</button><button data-today-act="home">本文・目次へ</button></div>');
+  }
+  const stopped = srsCfg().stop === plan.day;
+  const q = quiz.extra ? plan.extra : (stopped ? null : plan.pick);
+  if (!q) {
+    const noMore = !plan.extra;
+    quiz.extra = false;
+    renderList();
+    return todayMsg('<h3>今日の分 完了</h3><p>おつかれさまでした。</p>' +
+      `<div class="row">${noMore ? '' : '<button class="primary" data-today-act="more">もう1問やる</button>'}<button data-today-act="home">本文・目次へ</button></div>`);
+  }
+  $('#qTodayMsg').hidden = true; $('#qEmpty').hidden = true; $('#qCard').hidden = false;
+  quiz.list = [q]; quiz.pos = 0;
+  $('#qProgress').textContent = srsProgressLabel(plan, { extra: quiz.extra, retry: !quiz.extra && plan.pickIsRetry });
+  $('#qNext').innerHTML = (quiz.extra ? 'もう1問' : '次の問題') + ' <kbd>⌘↩</kbd>';
+  renderQuestionCard(q);
+  renderList();
+}
+// 結果画面の評価ボタンと次の復習日
+function renderRate(q, rec) {
+  if (!srsAvailable()) { $('#qRateBox').hidden = true; return; }
+  $('#qRateBox').hidden = false;
+  const cfg = srsCfg(), r = srsRating(rec, cfg), auto = rec.autoRating || srsAutoRating(rec, cfg);
+  for (const b of document.querySelectorAll('#qRate [data-r]')) {
+    const v = +b.dataset.r;
+    b.classList.toggle('on', v === r);
+    b.setAttribute('aria-pressed', String(v === r));
+    b.title = v === auto ? '採点から自動で付けた評価' : '';
+  }
+  const target = srsResolveCats(cfg, srsAllCats()).includes(q.cat);
+  let due = '';
+  if (!target) due = 'この章は復習の対象外です（「登録・管理」の「復習」で変更できます）';
+  else {
+    const card = srsReplay(state.qRecords[q.id] || [], cfg);
+    const now = Date.now(), days = Math.round((srsDayStart(+card.due) - srsDayStart(now)) / DAY_MS);
+    const d = new Date(srsDayStart(+card.due));
+    due = `次の復習：${days <= 0 ? '今日' : days === 1 ? '明日' : `${days}日後`}（${d.getMonth() + 1}/${d.getDate()}）`;
+    if (quiz.today && r === 1) due += '。今日の分の最後にもう一度出します';
+  }
+  $('#qDue').textContent = due + (r !== auto ? '　※評価を変更しました' : '');
+}
+function setRating(v) {
+  const q = quiz.list[quiz.pos];
+  if (!q || quiz.phase !== 'result' || !quiz.lastRec) return;
+  const lr = quiz.lastRec;
+  const rec = (state.qRecords[q.id] || []).find(r => r.at === lr.at && r.score === lr.score) || lr;
+  rec.rating = v; rec.ratedAt = Date.now();
+  quiz.lastRec = rec;
+  save(true);
+  renderRate(q, rec);
+  renderList();
+}
+
+// 登録・管理の「復習（今日の分）」
+function renderSrsSettings() {
+  if (!srsAvailable()) { $('#srsBody').innerHTML = '<p class="muted">復習の機能を読み込めませんでした。</p>'; return; }
+  const cfg = srsCfg(), all = srsAllCats(), cats = srsResolveCats(cfg, all);
+  const opt = (v, cur, label) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${label}</option>`;
+  const ret = [];
+  for (let v = 80; v <= 95; v++) ret.push(opt(v / 100, cfg.retention, `${v}%`));
+  const night = [opt(0, cfg.night, 'なし')];
+  for (let h = 18; h <= 23; h++) night.push(opt(h, cfg.night, `${h}時から`));
+  const qs = srsTargetQuestions();
+  const plan = currentPlan(), week = srsWeekStats({ questions: qs, qRecords: state.qRecords, cfg, now: Date.now() });
+  $('#srsBody').innerHTML =
+    '<p class="muted" style="font-size:14px;margin-top:0">問題ごとに、忘れかけたころに復習が回ってきます（FSRS）。設定は Mac と iPhone で共通です。</p>' +
+    '<div class="muted" style="font-size:13px">復習の対象にする章</div>' +
+    `<div class="srs-cats">${all.length ? all.map(c => `<label><input type="checkbox" data-srs-cat="${esc(c)}"${cats.includes(c) ? ' checked' : ''}>${esc(c)}</label>`).join('') : '<span class="muted">問題が登録されていません</span>'}</div>` +
+    '<div class="srs-grid">' +
+    `<span>1日の問題数</span><span><input type="number" id="srsDaily" min="1" max="50" value="${cfg.daily}"> 問</span>` +
+    `<span>目標の保持率</span><span><select id="srsRet">${ret.join('')}</select></span>` +
+    `<span>Again にする</span><span><input type="number" id="srsAgain" min="1" max="100" value="${cfg.again}"> %未満</span>` +
+    `<span>Good にする</span><span><input type="number" id="srsGood" min="1" max="100" value="${cfg.good}"> %以上（ヒントなし）</span>` +
+    `<span>夜のお休み</span><span><select id="srsNight">${night.join('')}</select></span>` +
+    '</div>' +
+    '<div class="srs-week"><b>直近7日間の振り返り</b><br>' +
+    `上限に達して新しい問題が出なかった日：${week.limited}日<br>` +
+    `解禁済みの項目：${plan.unlocked} / ${plan.groups}</div>` +
+    '<div id="srsMsg" class="msg" style="margin-top:8px"></div>';
+}
+function saveSrsSettings() {
+  const cfg = srsCfg();
+  const num = (id, lo, hi, d) => { const v = Math.round(+$(id).value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const again = num('#srsAgain', 1, 100, cfg.again), good = num('#srsGood', 1, 100, cfg.good);
+  if (again > good) { $('#srsMsg').textContent = '「Again にする」は「Good にする」以下の数にしてください'; return; }
+  state.srs = Object.assign(cfg, {
+    cats: [...document.querySelectorAll('#srsBody [data-srs-cat]')].filter(b => b.checked).map(b => b.dataset.srsCat),
+    daily: num('#srsDaily', 1, 50, cfg.daily),
+    retention: Math.min(0.95, Math.max(0.8, +$('#srsRet').value || 0.85)),
+    again, good,
+    night: +$('#srsNight').value || 0,
+    updatedAt: Date.now(),
+  });
+  save(true);
+  renderSrsSettings();
+  $('#srsMsg').textContent = '保存しました';
+  renderList();
+}
+
+// アプリを開いたとき：今日の分が残っていれば、すぐ1問目
+let routedDay = null;
+function startApp() {
+  routedDay = srsDayKey(Date.now());
+  if (todayHasWork()) return openToday();
+  showHome();
+}
+// ホーム画面のアプリは開きっぱなしのことがあるので、日付が変わってから戻ってきたときも同じようにする
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const day = srsDayKey(Date.now());
+  if (day === routedDay) return;
+  routedDay = day;
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName) && el.value.trim()) return;  // 書いている途中なら邪魔しない
+  if (todayHasWork()) openToday();
+});
+
 function quizKeydown(e) {
   if ($('#qPlay').hidden) return;
+  if (quiz.phase === 'result' && /^[1-4]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping()) {
+    e.preventDefault(); setRating(+e.key); return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
     if (quiz.phase === 'write') quizCheck(); else quizNext();
@@ -2312,6 +2679,10 @@ function deleteQuestion() {
   save(true); resetQuizForm(); renderQuizList(); renderList();
 }
 function quizAfterRemoteChange() {
+  if (quiz.today) {  // 書き始めていなければ、今日の分を選び直す
+    if (quiz.phase === 'msg' || (quiz.phase === 'write' && !$('#qInput').value.trim())) todayShow();
+    return;
+  }
   if (!$('#qList').hidden) return renderQuizList();
   const q = quiz.list[quiz.pos];
   if (q && !state.questions.some(x => x.id === q.id)) { buildQuizList(); showQuestion(); }
@@ -2319,6 +2690,22 @@ function quizAfterRemoteChange() {
 }
 
 $('#qTabPlay').addEventListener('click', () => setQuizTab('play'));
+$('#qRate').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) setRating(+b.dataset.r); });
+$('#qStop').addEventListener('click', () => {
+  state.srs = Object.assign(srsCfg(), { stop: srsDayKey(Date.now()) });  // 設定の変更ではないので updatedAt は変えない
+  save(true);
+  quiz.extra = false;
+  todayShow(); scrollToTop();
+});
+$('#qTodayMsg').addEventListener('click', e => {
+  const b = e.target.closest('[data-today-act]');
+  if (!b) return;
+  const act = b.dataset.todayAct;
+  if (act === 'night') { quiz.nightOkDay = srsDayKey(Date.now()); todayShow(); }
+  else if (act === 'more') { quiz.extra = true; todayShow(); }
+  else if (act === 'home') showHome();
+});
+$('#srsCard').addEventListener('change', e => { if (e.target.closest('input, select')) saveSrsSettings(); });
 $('#qTabList').addEventListener('click', () => setQuizTab('list'));
 $('#qRange').addEventListener('change', e => { state.settings.qRange = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
 $('#qPri').addEventListener('change', e => { state.settings.qPri = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
@@ -2342,7 +2729,10 @@ $('#qInput').addEventListener('input', () => {
 $('#qHintChars').addEventListener('click', () => quizHint('chars'));
 $('#qHintSentence').addEventListener('click', () => quizHint('sentence'));
 $('#qCheck').addEventListener('click', quizCheck);
-$('#qSkip').addEventListener('click', quizNext);
+$('#qSkip').addEventListener('click', () => {
+  if (quiz.today && quiz.list[quiz.pos]) quiz.skip.add(quiz.list[quiz.pos].id);  // 今日の分では、この回だけ外す
+  quizNext();
+});
 $('#qNext').addEventListener('click', quizNext);
 $('#qRetry').addEventListener('click', () => { showQuestion(); });
 $('#qToBody').addEventListener('click', () => { const it = itemOfQuestion(quiz.list[quiz.pos]); if (it) selectItem(it.id); });
@@ -2367,7 +2757,7 @@ $('#qTable').addEventListener('click', e => { const b = e.target.closest('[data-
 // 本文・記録を非公開Gistの1ファイルに置き、各端末のデータと合算（マージ）して書き戻す。
 const SYNC_KEY = 'kanteiAnki.sync';   // { token, gistId, lastSync, pending } … この端末の中だけに保存
 const GIST_FILE = 'kantei-anki-data.json';
-const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords'];
+const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords', 'srs'];
 let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
 let syncState = sync.token ? 'idle' : 'off';
 let syncErr = '', syncing = false, syncAgain = false, syncTimer = null;
@@ -2389,16 +2779,6 @@ function stableStringify(v) {
 }
 
 const itemTime = it => it.updatedAt || it.created || 0;
-function mergeRecordMap(x = {}, y = {}, resetAt, keep) {
-  const out = {};
-  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
-    if (!keep(k)) continue;
-    const m = new Map();
-    for (const r of [...(x[k] || []), ...(y[k] || [])]) if (r.at >= resetAt) m.set(`${r.at}|${r.score}`, r);
-    if (m.size) out[k] = [...m.values()].sort((p, q) => p.at - q.at);
-  }
-  return out;
-}
 function mergeDocs(a, b) {
   const resetAt = Math.max(a.resetAt || 0, b.resetAt || 0);
   // 項目：新しく更新された方を残す。削除の印の方が新しければ消す
@@ -2431,7 +2811,11 @@ function mergeDocs(a, b) {
       for (const [path, v] of Object.entries(stats)) if (!o[path] || v.t > o[path].t) o[path] = v;
     }
   }
-  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords };
+  // 復習の設定：新しく変えた方を採る。「今日はここまで」の日付は新しい方
+  const sa = a.srs || {}, sb = b.srs || {};
+  const srs = Object.assign({}, SRS_DEFAULTS, (sb.updatedAt || 0) > (sa.updatedAt || 0) ? sb : sa);
+  srs.stop = [sa.stop || '', sb.stop || ''].sort().pop();
+  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords, srs };
 }
 
 async function gh(path, opts = {}) {
@@ -2598,6 +2982,7 @@ $('#itemList').addEventListener('click', e => {
   if (nav) return toggleNav(nav.dataset.nav);
   if (e.target.closest('[data-toc]')) return openToc();
   if (e.target.closest('[data-quiz]')) return openQuiz();
+  if (e.target.closest('[data-today]')) return openToday();
   const b = e.target.closest('[data-id]'); if (b) selectItem(b.dataset.id);
 });
 $('#emptyToc').addEventListener('click', () => openToc());
@@ -2752,7 +3137,7 @@ $('#resetRecords').addEventListener('click', () => {
 });
 
 applyModeLabels();
-showHome();
+startApp();
 setSyncState(syncState);
 if (sync.token) syncNow();
 // オフラインでも開けるように（http(s)で開いたときだけ）
