@@ -9,8 +9,8 @@ const html = await Deno.readTextFile(new URL('index.html', root));
 const begin = html.indexOf('// ==== SRS-CORE BEGIN'), end = html.indexOf('// ==== SRS-CORE END');
 assert(begin > 0 && end > begin, 'SRS-CORE の範囲が見つからない');
 const core = new Function(html.slice(begin, end) +
-  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs };')();
-const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs } = core;
+  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank };')();
+const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank } = core;
 
 const CH5 = '総論 第５章 鑑定評価の基本的事項', CH1 = '総論 第１章 不動産の鑑定評価に関する基本的考察';
 const cfg = { ...SRS_DEFAULTS };
@@ -288,4 +288,136 @@ Deno.test('同期：問題の復習履歴をリセットすると、もう1台�
   const m3 = mergeDocs(doc({ questions: [{ ...q, histResetAt: undefined }], qRecords: { q1: [rec(100, 50)] } }),
     doc({ questions: [{ ...q, histResetAt: undefined }], qRecords: { q1: [rec(200, 90)] } }));
   assertEquals(m3.qRecords.q1.map(r => r.at), [100, 200]);
+});
+
+// ---------- 項目・問題の並び順（条文の順）と、進める範囲 ----------
+// 目次の章（index.html の TOC の章を nk でそろえた形）
+const CHAPS = ['総論第1章', '総論第2章', '総論第3章', '総論第4章', '総論第5章', '総論第6章', '総論第7章', '総論第8章', '総論第9章', '各論第1章'];
+const it5 = (id, title, o, created, extra = {}) => ({ id, cat: CH5, title, text: `${title}の本文。`, created, updatedAt: created, ...(o == null ? {} : { order: o }), ...extra });
+const QQ = (id, title, answer, created) => ({ id, cat: CH5, title, q: '問', answer, created, updatedAt: created });
+const ids = list => list.map(x => x.id);
+const shuffle = (list, seed) => { const a = list.slice(); let x = seed; for (let i = a.length - 1; i > 0; i--) { x = (x * 9301 + 49297) % 233280; const j = x % (i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// 第５章を分け直したときの状態：古い項目（前文・第２節）を先に登録し、あとから第１節の項目を登録した
+const ch5Items = () => [
+  it5('old0', '前文', 1, 100),
+  it5('old2', '第２節 価格時点の確定', 4, 101),
+  it5('n1', '第１節 冒頭', 2, 200),
+  it5('n2', '第１節 Ⅰ 対象確定条件', 3, 201),
+  it5('n3', '第３節 冒頭・Ⅰ 価格', 5, 202),
+];
+
+Deno.test('並び順：登録順と条文の順が違っても、次に書くページは条文の順で案内する', () => {
+  const sorted = srsSortItems(ch5Items(), CHAPS);
+  assertEquals(ids(sorted), ['old0', 'n1', 'n2', 'old2', 'n3']);
+  const records = { old0: [rec(1, 90)], old2: [rec(2, 90)] };  // 前文と第２節は書いた
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'all').id, 'n1');  // 第１節の途中なので、第１節の項目
+});
+
+Deno.test('並び順：問題も、項目の並び → 答えが本文に出てくる位置 → 作成日時の順', () => {
+  const items = ch5Items().map(it => ({ ...it, text: 'あいうえおかきくけこ' }));
+  const qs = [
+    QQ('q2', '第２節 価格時点の確定', 'あい', 10),  // 先に作った問題
+    QQ('q1b', '第１節 冒頭', 'かき', 20),
+    QQ('q1a', '第１節 冒頭', 'うえ', 30),
+    QQ('q1c', '第１節 冒頭', 'うえ', 25),          // 答えの位置が同じなら作成日時の順
+    QQ('qx', '消えた項目', 'あ', 1),               // 出典の項目がない問題は最後
+  ];
+  const sorted = srsSortQuestions(qs, srsSortItems(items, CHAPS), it => it.text);
+  assertEquals(ids(sorted), ['q1c', 'q1a', 'q1b', 'q2', 'qx']);
+  // 新しい問題も、この順で出る
+  const p = plan(sorted.filter(q => q.id !== 'qx'), {}, at(12, 1));
+  assertEquals(p.pick.id, 'q1c');
+});
+
+Deno.test('並び順：章の順は目次の順。目次にない分類は最後に、分類名の順', () => {
+  const items = [
+    { id: 'z', cat: 'サンプル', title: '使い方', created: 1 },
+    { id: 'c5', cat: CH5, title: '前文', order: 1, created: 2 },
+    { id: 'c1', cat: CH1, title: '前文', order: 1, created: 3 },
+    { id: 'u', cat: '', title: '未分類の項目', created: 4 },
+    { id: 'k1', cat: '各論 第１章 価格に関する鑑定評価', title: '前文', order: 1, created: 0 },
+  ];
+  assertEquals(ids(srsSortItems(items, CHAPS)), ['c1', 'c5', 'k1', 'u', 'z']);
+  assertEquals(srsChapterRank('総論 第１０章 仮', CHAPS), -1);  // 第１章と取り違えない
+});
+
+Deno.test('並び順：order のない項目（取り込み直す前の項目）は、その章の最後に、登録日時の順', () => {
+  const items = [it5('a', '古い項目2', null, 50), it5('b', '前文', 1, 300), it5('c', '古い項目1', null, 40), it5('d', '第１節', 2, 301),
+    { id: 'n', cat: '総論 第６章 地域分析及び個別分析', title: '前文', order: 1, created: 1 }];
+  assertEquals(ids(srsSortItems(items, CHAPS)), ['b', 'd', 'c', 'a', 'n']);
+});
+
+Deno.test('並び順：「1件ずつ登録」で追加した項目は、その章の最後に並ぶ', () => {
+  const items = ch5Items();
+  items.push({ id: 'c1', cat: CH1, title: '前文', order: 1, created: 1 });
+  const o = srsNextOrder(items, CH5);
+  assertEquals(o, 6);
+  items.unshift(it5('add', '自分で足した項目', o, 999));
+  assertEquals(ids(srsSortItems(items, CHAPS)), ['c1', 'old0', 'n1', 'n2', 'old2', 'n3', 'add']);
+  // 章に order のある項目がなければ order を付けない（登録日時がいちばん新しいので、章の最後に並ぶ）
+  assertEquals(srsNextOrder([it5('a', 'x', null, 1)], CH5), undefined);
+  assertEquals(srsNextOrder(items, '総論 第６章'), undefined);
+});
+
+// 重要度つきの第５章
+const priItems = () => [
+  it5('p1', '前文', 1, 1, { priority: 'A' }),
+  it5('p2', '第１節 冒頭', 2, 2, { priority: 'C' }),
+  it5('p3', '第１節 Ⅰ', 3, 3, { priority: 'B' }),
+  it5('p4', '第１節 Ⅱ', 4, 4),                      // 重要度が未設定
+  it5('p5', '第２節', 5, 5, { priority: 'C' }),
+];
+
+Deno.test('進める範囲：「A・B」のとき、C の項目は次に書くページに出ない', () => {
+  // サイドバーの絞り込みは引数にない（どちらを変えても、もう一方は変わらない）
+  const sorted = srsSortItems(priItems(), CHAPS), records = { p1: [rec(1, 90)] };
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'AB').id, 'p3');   // C の「第１節 冒頭」をとばす
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'all').id, 'p2');  // 「すべて」なら C も案内する
+  assertEquals(srsNextToWrite(sorted, [CH5], {}, 'A').id, 'p1');
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'A').id, 'p4');    // 「Aだけ」でも未設定は案内する
+});
+
+Deno.test('進める範囲：重要度が未設定の項目は案内する', () => {
+  const sorted = srsSortItems(priItems(), CHAPS), records = { p1: [rec(1, 90)], p3: [rec(2, 90)] };
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'AB').id, 'p4');
+});
+
+Deno.test('進める範囲：A・B を全部書いたら、終わりの表示になり、C は案内しない', () => {
+  const sorted = srsSortItems(priItems(), CHAPS), records = { p1: [rec(1, 90)], p3: [rec(2, 90)], p4: [rec(3, 90)] };
+  assertEquals(srsNextToWrite(sorted, [CH5], records, 'AB'), null);
+  assertEquals(srsScopeDoneLabel([CH5], 'AB'), '第５章のA・Bはすべて書きました。範囲や章は設定で変えられます');
+  assertEquals(srsScopeDoneLabel([CH5], 'A'), '第５章のAはすべて書きました。範囲や章は設定で変えられます');
+  assertEquals(srsScopeDoneLabel([CH5], 'all'), '第５章はすべて書きました。範囲や章は設定で変えられます');
+  assertEquals(srsScopeDoneLabel([CH1, CH5], 'AB'), '第１章・第５章のA・Bはすべて書きました。範囲や章は設定で変えられます');
+});
+
+Deno.test('進める範囲：C の項目を自分で書いたら、その項目の問題は今日の分に出る', () => {
+  const items = priItems(), records = { p1: [rec(1, 90)], p2: [rec(at(12, 1, 9), 70)] };  // C の「第１節 冒頭」を自分で開いて書いた
+  const qs = srsSortQuestions([QQ('qa', '前文', '前文', 1), QQ('qc', '第１節 冒頭', '第１節', 2), QQ('qn', '第２節', '第２節', 3)],
+    srsSortItems(items, CHAPS), it => it.text);
+  const byTitle = new Map(items.map(it => [it.title, it]));
+  const written = q => (records[byTitle.get(q.title).id] || []).length > 0;  // index.html の srsIsWritten と同じ（範囲は見ない）
+  const p = srsPlan({ questions: qs, qRecords: { qa: [rec(at(12, 1, 8), 100)] }, cfg, now: at(12, 1, 10), groupOf, isWritten: written });
+  assertEquals(p.pick.id, 'qc');
+  assertEquals(p.total, 2);
+});
+
+Deno.test('同期：端末ごとに配列の順が違っていても、並び・次に書くページ・問題の順は同じ', () => {
+  const items = [...ch5Items(), { id: 'c1', cat: CH1, title: '前文', order: 1, created: 500 }, it5('x', '古い項目', null, 50)];
+  const qs = [QQ('q1', '第１節 冒頭', '第１節', 5), QQ('q2', '前文', '前文', 4), QQ('q3', '第２節 価格時点の確定', '第２節', 3)];
+  const records = { old0: [rec(1, 90)] };
+  const results = [];
+  for (let seed = 1; seed <= 6; seed++) {
+    const a = doc({ items: shuffle(items, seed), questions: shuffle(qs, seed + 10) });
+    const b = doc({ items: shuffle(items, seed + 20), questions: shuffle(qs, seed + 30) });
+    for (const m of [mergeDocs(a, b), mergeDocs(b, a), a, b]) {
+      const sorted = srsSortItems(m.items, CHAPS);
+      results.push(JSON.stringify([ids(sorted), srsNextToWrite(sorted, [CH5], records, 'AB').id,
+        ids(srsSortQuestions(m.questions, sorted, it => it.text))]));
+    }
+  }
+  assertEquals(new Set(results).size, 1);
+  assertEquals(JSON.parse(results[0]), [['c1', 'old0', 'n1', 'n2', 'old2', 'n3', 'x'], 'n1', ['q2', 'q1', 'q3']]);
+  // order は同期で残る
+  assertEquals(mergeDocs(doc({ items }), doc({})).items.find(it => it.id === 'n2').order, 3);
 });

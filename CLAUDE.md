@@ -51,7 +51,8 @@
 
 `state` の中身（`blankState()` で形を決めている）：
 - 同期するもの（`SYNC_FIELDS`）
-  - `items`：本文の項目 `{ id, cat, title, text, created, updatedAt, priority? }`。並び順は `created` の順
+  - `items`：本文の項目 `{ id, cat, title, text, created, updatedAt, order?, priority? }`。`order` は本文ファイル内での順番（条文の順）
+    - 並び順は「章の順（目次の順）→ `order`」（`orderedItems()`・`srsSortItems()`）。`order` がない項目は章の最後に `created` の順。配列の順（登録順）は並び順に使わない
   - `deleted`：削除した項目・問題の ID → 削除日時
   - `records`：項目 ID → 「書く」の記録 `{ at, score, miss, extra, hints, mode, sec }` の配列
   - `tocRecords`：`範囲#深さ` → 目次の記録の配列
@@ -59,7 +60,7 @@
   - `resetAt`：「記録だけリセット」した日時
   - `questions`：問題 `{ id, cat, title, q, answer, created, updatedAt, histResetAt? }`（`cat`・`title` で出典の項目とつなぐ。`histResetAt` は復習履歴をリセットした日時）
   - `qRecords`：問題 ID → 記録の配列（本文の記録の形に `autoRating`、選び直したときは `rating`・`ratedAt` が付く）
-  - `srs`：復習の設定 `{ retention, again, good, daily, night, cats, updatedAt, stop }`
+  - `srs`：復習の設定 `{ retention, again, good, daily, night, cats, updatedAt, stop, scope }`（`scope` は進める範囲 `'A'`・`'AB'`・`'all'`）
   - `replacedAt`：バックアップを読み込んで置き換えた日時（古いデータは 0）
 - 端末ごとのもの：`drafts`（本文の書きかけ）、`tocDrafts`（目次の書きかけ）、`settings`（判定方法・最後に開いた画面・絞り込み・一覧の開閉など）
 
