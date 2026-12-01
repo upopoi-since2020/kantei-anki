@@ -262,6 +262,21 @@ button.link { padding: 1px 8px; font-size: 12px; font-weight: 400; gap: 6px; }
 .token-row input { flex: 1; min-width: 200px; }
 ol.steps { padding-left: 1.4em; font-size: 14px; margin: 6px 0 12px; }
 
+/* ---- テスト用の日付送り ---- */
+:root { --test-h: 40px; }
+.test-bar {
+  position: sticky; top: 0; z-index: 40; height: var(--test-h);
+  display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  background: var(--mid-bg); color: var(--mid); border-bottom: 1px solid var(--mid); font-size: 14px;
+}
+.test-bar[hidden] { display: none; }
+.test-bar .test-text { flex: 1; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.testing .app { height: calc(100vh - var(--test-h)); }
+.srs-test { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+.srs-test.on { display: block; padding: 10px 12px; border: 1px solid var(--mid); border-radius: 8px; background: var(--mid-bg); font-size: 14px; }
+.srs-test-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.srs-test ol { margin: 4px 0 8px; padding-left: 1.4em; }
+
 /* ---- スマホ ---- */
 .mobile-bar, .scrim { display: none; }
 body { -webkit-text-size-adjust: 100%; }
@@ -273,6 +288,11 @@ body { -webkit-text-size-adjust: 100%; }
     background: var(--panel); border-bottom: 1px solid var(--border);
     padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
   }
+  body.testing { --test-h: calc(40px + env(safe-area-inset-top)); }
+  .test-bar { padding-top: env(safe-area-inset-top); }
+  body.testing .mobile-bar { top: var(--test-h); padding-top: 8px; }
+  body.testing .sidebar { top: var(--test-h); }
+  body.testing .app { height: auto; }
   .mobile-bar .title { flex: 1; font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu-btn { font-size: 18px; padding: 4px 12px; }
   .sidebar {
@@ -312,6 +332,10 @@ body { -webkit-text-size-adjust: 100%; }
 </style>
 </head>
 <body>
+<div class="test-bar" id="testBar" hidden>
+  <span id="testBarText" class="test-text">テスト中</span>
+  <button class="small" data-test="next">＋1日</button><button class="small" data-test="show">内容</button><button class="small" data-test="end">終える</button>
+</div>
 <div class="mobile-bar">
   <button id="menuBtn" class="menu-btn" aria-label="一覧を開く">☰</button>
   <span id="mobileTitle" class="title">暗記ノート</span>
@@ -698,7 +722,7 @@ const DEVICE_KEY = 'kanteiAnki.device';
 const DEVICE = (() => {
   try {
     let id = localStorage.getItem(DEVICE_KEY);
-    if (!id) { id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem(DEVICE_KEY, id); }
+    if (!id) { id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem(DEVICE_KEY, id); }  // 実時間（端末IDを作る）
     return id;
   } catch (e) { return 'd-local'; }
 })();
@@ -929,6 +953,16 @@ function srsNextToWrite(items, cats, records, scope = 'all') {
   return items.find(it => cats.includes(it.cat) && srsInScope(it, scope) && !(records[it.id] || []).length) || null;
 }
 const srsNextPageLabel = it => `次に書くページ：${it.title}`;
+// その日に復習に出る問題（今日の始まりの時点で期限が来ている問題。srsPlan の復習と同じ条件）。
+// done：今日すでに解いたか。テスト用の日付送りで、その日の内容を確かめるのに使う
+function srsDueToday({ questions, qRecords, cfg, now }) {
+  const start = srsDayStart(now), day = srsDayKey(now);
+  return questions.map(q => {
+    const recs = qRecords[q.id] || [];
+    const card = srsReplay(recs.filter(r => r.at < start), cfg);
+    return card && srsDayKey(+card.due) <= day ? { q, done: recs.some(r => r.at >= start) } : null;
+  }).filter(Boolean);
+}
 // 進める範囲の項目を全部書いたときの文言。cats：対象の章（項目のある章）
 function srsScopeDoneLabel(cats, scope) {
   const parts = cats.map(c => c.split(/\s+/));
@@ -1010,6 +1044,14 @@ function mergeDocs(a, b) {
 }
 // ==== SRS-CORE END ====
 
+// ---------- 今の日時（共通） ----------
+// 記録の日時・今日の判定・復習の期限など、日付を使う処理はすべて appNow() を通す（Date.now() を直接使わない）。
+// Date.now() をそのまま使ってよいのは、経過時間の計測・ID を作るとき・同期の管理用の時刻だけ（行に「実時間」と書く）
+// testDays：テスト用の日付送りで進めた日数。null はテスト中でない。メモリだけに持ち、保存しない（再読み込みで現実に戻る）
+let testDays = null;
+const testOn = () => testDays !== null;
+const appNow = () => Date.now() + (testDays || 0) * DAY_MS;  // 実時間（ここが共通の「今」）
+
 function blankState(s = {}) {
   let tocStats = s.tocStats || {};
   // 旧形式（見出しのパス → 回数）は、この端末の分として引き継ぐ
@@ -1050,6 +1092,7 @@ function load() {
 let saveWarned = false;
 // synced=true は同期対象のデータ（本文・記録）が変わったとき。少し待ってからGistと同期する
 function save(synced = false) {
+  if (testOn()) return;  // テスト中は端末に保存せず、同期の予約もしない（テストの記録を本番のデータに混ぜない）
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) {
     if (!saveWarned) { saveWarned = true; alert('保存に失敗しました。「登録・管理」からバックアップを書き出してください。'); }
@@ -1058,7 +1101,7 @@ function save(synced = false) {
 }
 let state = load();
 
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);  // 実時間（IDを作る）
 const getItem = id => state.items.find(it => it.id === id);
 const cleanText = s => s.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1784,9 +1827,9 @@ function doCheck() {
   try { res = compare(b.plain, input, state.settings.mode, b.flags, true); }
   catch (e) { alert('文章が長すぎて比較できません。項目をいくつかに分けて登録してください。'); return; }
   const rec = {
-    at: Date.now(), score: res.score, miss: res.miss, extra: res.extra,
+    at: appNow(), score: res.score, miss: res.miss, extra: res.extra,
     hints: cur.hintsUsed, mode: state.settings.mode,
-    sec: cur.startedAt ? Math.round((Date.now() - cur.startedAt) / 1000) : null,
+    sec: cur.startedAt ? Math.round((Date.now() - cur.startedAt) / 1000) : null,  // 実時間（経過時間の計測）
   };
   (state.records[it.id] = state.records[it.id] || []).push(rec);
   save(true);
@@ -1822,7 +1865,7 @@ function retry(keep) {
   cur.hintsUsed = 0; cur.hint = null; cur.startedAt = null;
   $('#hintBox').hidden = true;
   if (!keep) { $('#input').value = ''; delete state.drafts[cur.id]; save(); }
-  else cur.startedAt = Date.now();
+  else cur.startedAt = Date.now();  // 実時間（経過時間の計測）
   updateCount();
   setPhase('write');
 }
@@ -1979,7 +2022,7 @@ function setPriority(p) {
   const it = getItem(cur.id);
   if (!it) return;
   if (it.priority === p) delete it.priority; else it.priority = p;
-  it.updatedAt = Date.now();
+  it.updatedAt = appNow();
   save(true);
   priOpen = false;
   renderPriSet(); renderList(); renderItemNav();
@@ -2051,12 +2094,12 @@ function saveForm() {
       const o = srsNextOrder(state.items, cat, it.id);
       if (o === undefined) delete it.order; else it.order = o;
     }
-    Object.assign(it, { cat, title, text, updatedAt: Date.now() });
+    Object.assign(it, { cat, title, text, updatedAt: appNow() });
     $('#fMsg').textContent = '更新しました';
   } else {
     // その章の最後に置く（章の最後の order＋1）
     const o = srsNextOrder(state.items, cat);
-    state.items.push({ id: newId(), cat, title, text, created: Date.now(), updatedAt: Date.now(), ...(o === undefined ? {} : { order: o }) });
+    state.items.push({ id: newId(), cat, title, text, created: appNow(), updatedAt: appNow(), ...(o === undefined ? {} : { order: o }) });
     $('#fTitle').value = ''; $('#fText').value = '';
     $('#fMsg').textContent = `「${title}」を登録しました`;
   }
@@ -2067,7 +2110,7 @@ function deleteItem() {
   if (!confirm(`「${it.title}」を削除します。練習の記録も消えます。よろしいですか？`)) return;
   state.items = state.items.filter(x => x.id !== it.id);
   delete state.records[it.id]; delete state.drafts[it.id];
-  state.deleted[it.id] = Date.now();
+  state.deleted[it.id] = appNow();
   save(true); resetForm(); renderManage(); renderList();
 }
 function parseBulk(txt) {
@@ -2083,6 +2126,7 @@ function parseBulk(txt) {
   return out.map(o => ({ cat: o.cat, title: o.title, text: cleanText(o.lines.join('\n')) })).filter(o => o.text);
 }
 function bulkImport(src) {
+  if (testBlocked()) return;
   const text = typeof src === 'string' ? src : $('#bulkText').value;
   if (isQuestionFile(text)) {
     $('#bulkMsg').textContent = importQuestions(text);
@@ -2091,7 +2135,7 @@ function bulkImport(src) {
   }
   const parsed = parseBulk(text);
   if (!parsed.length) { $('#bulkMsg').textContent = '「## タイトル」の行と本文が見つかりませんでした'; return; }
-  const now = Date.now();
+  const now = appNow();
   let added = 0, updated = 0;
   const nth = new Map();  // 分類ごとの、ファイル内での順番（1から）
   parsed.forEach((p, k) => {
@@ -2124,7 +2168,8 @@ function bulkImport(src) {
     (issues.length ? `。番号の順とファイルの順が違う項目があります：${issues.join('、')}（一覧は番号の順に並びます）` : '');
 }
 function exportData() {
-  const d = new Date();
+  if (testBlocked()) return;  // テストの記録がバックアップに混ざらないように
+  const d = new Date(appNow());
   const name = `kantei-anki-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
   const blob = new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -2132,6 +2177,7 @@ function exportData() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function importData(file) {
+  if (testBlocked()) return;
   const r = new FileReader();
   r.onload = () => {
     try {
@@ -2139,7 +2185,7 @@ function importData(file) {
       if (!Array.isArray(s.items)) throw new Error();
       if (!confirm(`${s.items.length}件の項目を読み込みます。今のデータは置き換わります。同期している場合は、同期先のデータも置き換わります（もう1台の端末も、次の同期でこの内容になります）。よろしいですか？`)) return;
       state = blankState(s);
-      state.replacedAt = Date.now();  // 同期では、この日時が新しい側のデータをそのまま採る（合算しない）
+      state.replacedAt = appNow();  // 同期では、この日時が新しい側のデータをそのまま採る（合算しない）
       save(true); openManage();
     } catch (e) { alert('読み込めませんでした。書き出したバックアップファイルを選んでください。'); }
   };
@@ -2148,7 +2194,7 @@ function importData(file) {
 
 function addSample() {
   state.items.push({
-    id: newId(), cat: 'サンプル', title: '使い方の確認', created: Date.now(), updatedAt: Date.now(),
+    id: newId(), cat: 'サンプル', title: '使い方の確認', created: appNow(), updatedAt: appNow(),
     text: 'この文章は動作確認用のサンプルである。\n左の一覧から項目を選び、覚えた文章を何も見ずに書き出す。書き終えたら答え合わせを押すと、抜けた部分と誤った部分が色分けで表示される。\n確認が済んだら、登録・管理からこの項目を削除してよい。',
   });
   save(true); selectItem(state.items[state.items.length - 1].id);
@@ -2352,8 +2398,8 @@ function tocCheck() {
     if (!tocRow(n, vals[n.path] || '').good) st.w++;
   }
   const rec = {
-    at: Date.now(), ...tocSummary(vals), hints: toc.hints, mode: state.settings.mode,
-    sec: toc.startedAt ? Math.round((Date.now() - toc.startedAt) / 1000) : null,
+    at: appNow(), ...tocSummary(vals), hints: toc.hints, mode: state.settings.mode,
+    sec: toc.startedAt ? Math.round((Date.now() - toc.startedAt) / 1000) : null,  // 実時間（経過時間の計測）
   };
   const k = tocKey();
   (state.tocRecords[k] = state.tocRecords[k] || []).push(rec);
@@ -2385,7 +2431,7 @@ function tocRetry(kind) {
   }
   save();
   resetTocSession();
-  if (kind !== 'blank') toc.startedAt = Date.now();
+  if (kind !== 'blank') toc.startedAt = Date.now();  // 実時間（経過時間の計測）
   setTocPhase('write');
 }
 
@@ -2426,7 +2472,7 @@ let tocDraftTimer = null;
 function hideTocHint(box) { box.hidden = true; toc.hint = null; }
 $('#tocList').addEventListener('input', e => {
   if (!e.target.classList.contains('toc-in')) return;
-  if (!toc.startedAt) toc.startedAt = Date.now();
+  if (!toc.startedAt) toc.startedAt = Date.now();  // 実時間（経過時間の計測）
   // ヒントで見せた部分まで書いたら、ヒントを消す
   const box = e.target.parentElement.querySelector('.toc-hint'), h = toc.hint;
   if (!box.hidden && h && h.path === e.target.dataset.path &&
@@ -2488,7 +2534,7 @@ function parseQuestions(text) {
 function importQuestions(text) {
   const parsed = parseQuestions(text);
   if (!parsed.length) return '「Q 問題文」の行と答えが見つかりませんでした';
-  const now = Date.now();
+  const now = appNow();
   let added = 0, updated = 0;
   parsed.forEach((p, k) => {
     // 同じ出典・同じ問題文があれば答えだけ差し替える（記録は残す）
@@ -2632,8 +2678,8 @@ function quizCheck() {
   try { res = compare(q.answer, input, state.settings.mode, null, true); }
   catch (e) { alert('答えが長すぎて比較できません。'); return; }
   const rec = {
-    at: Date.now(), score: res.score, miss: res.miss, extra: res.extra, hints: quiz.hints, mode: state.settings.mode,
-    sec: quiz.startedAt ? Math.round((Date.now() - quiz.startedAt) / 1000) : null,
+    at: appNow(), score: res.score, miss: res.miss, extra: res.extra, hints: quiz.hints, mode: state.settings.mode,
+    sec: quiz.startedAt ? Math.round((Date.now() - quiz.startedAt) / 1000) : null,  // 実時間（経過時間の計測）
   };
   rec.autoRating = srsAutoRating(rec, srsCfg());
   (state.qRecords[q.id] = state.qRecords[q.id] || []).push(rec);
@@ -2676,7 +2722,7 @@ const srsGroupOf = q => { const it = itemOfQuestion(q); return it ? it.id : `${q
 function srsTargetQuestions() { return srsTargets(sortedQuestions(), srsResolveCats(srsCfg(), srsAllCats())); }
 const srsIsWritten = q => { const it = itemOfQuestion(q); return !!it && (state.records[it.id] || []).length > 0; };
 function currentPlan(skip) {
-  return srsPlan({ questions: srsTargetQuestions(), qRecords: state.qRecords, cfg: srsCfg(), now: Date.now(), groupOf: srsGroupOf, isWritten: srsIsWritten, skip });
+  return srsPlan({ questions: srsTargetQuestions(), qRecords: state.qRecords, cfg: srsCfg(), now: appNow(), groupOf: srsGroupOf, isWritten: srsIsWritten, skip });
 }
 const srsNextPage = () => srsNextToWrite(orderedItems(), srsResolveCats(srsCfg(), srsAllCats()), state.records, srsCfg().scope);
 // 今日の分が0問（解いた問題も、出せる問題もない）か
@@ -2689,7 +2735,7 @@ function todayHasWork() {
   // 今日の分が0問でも、「次に書くページ」があれば案内する
   return !!plan.pick || (todayIsEmpty(plan) && !!srsNextPage());
 }
-const isNightNow = () => { const n = srsCfg().night, h = new Date().getHours(); return !!n && (h >= n || h < SRS_DAY_HOUR); };
+const isNightNow = () => { const n = srsCfg().night, h = new Date(appNow()).getHours(); return !!n && (h >= n || h < SRS_DAY_HOUR); };
 
 function openToday() {
   showView('quiz');
@@ -2765,7 +2811,7 @@ function renderRate(q, rec) {
   if (!target) due = 'この章は復習の対象外です（「登録・管理」の「復習」で変更できます）';
   else {
     const card = srsReplay(state.qRecords[q.id] || [], cfg);
-    const now = Date.now(), days = Math.round((srsDayStart(+card.due) - srsDayStart(now)) / DAY_MS);
+    const now = appNow(), days = Math.round((srsDayStart(+card.due) - srsDayStart(now)) / DAY_MS);
     const d = new Date(srsDayStart(+card.due));
     due = `次の復習：${days <= 0 ? '今日' : days === 1 ? '明日' : `${days}日後`}（${d.getMonth() + 1}/${d.getDate()}）`;
     if (quiz.today && r === 1 && currentPlan().counted.includes(q.id)) due += '。今日の分の最後にもう一度出します';
@@ -2777,7 +2823,7 @@ function setRating(v) {
   if (!q || quiz.phase !== 'result' || !quiz.lastRec) return;
   const lr = quiz.lastRec;
   const rec = (state.qRecords[q.id] || []).find(r => r.at === lr.at && r.score === lr.score) || lr;
-  rec.rating = v; rec.ratedAt = Date.now();
+  rec.rating = v; rec.ratedAt = appNow();
   quiz.lastRec = rec;
   save(true);
   renderRate(q, rec);
@@ -2794,7 +2840,7 @@ function renderSrsSettings() {
   const night = [opt(0, cfg.night, 'なし')];
   for (let h = 18; h <= 23; h++) night.push(opt(h, cfg.night, `${h}時から`));
   const qs = srsTargetQuestions();
-  const plan = currentPlan(), week = srsWeekStats({ questions: qs, qRecords: state.qRecords, cfg, now: Date.now() });
+  const plan = currentPlan(), week = srsWeekStats({ questions: qs, qRecords: state.qRecords, cfg, now: appNow() });
   $('#srsBody').innerHTML =
     '<p class="muted" style="font-size:14px;margin-top:0">問題ごとに、忘れかけたころに復習が回ってきます（FSRS）。設定は Mac と iPhone で共通です。</p>' +
     '<div class="muted" style="font-size:13px">復習の対象にする章</div>' +
@@ -2811,7 +2857,8 @@ function renderSrsSettings() {
     '<div class="srs-week"><b>直近7日間の振り返り</b><br>' +
     `上限に達して新しい問題が出なかった日：${week.limited}日<br>` +
     `解禁済みの項目（書いた項目）：${plan.unlocked} / ${plan.groups}</div>` +
-    '<div id="srsMsg" class="msg" style="margin-top:8px"></div>';
+    '<div id="srsMsg" class="msg" style="margin-top:8px"></div>' +
+    testPanelHtml();
 }
 function saveSrsSettings() {
   const cfg = srsCfg();
@@ -2825,7 +2872,7 @@ function saveSrsSettings() {
     retention: Math.min(0.95, Math.max(0.8, +$('#srsRet').value || 0.85)),
     again, good,
     night: +$('#srsNight').value || 0,
-    updatedAt: Date.now(),
+    updatedAt: appNow(),
   });
   save(true);
   renderSrsSettings();
@@ -2833,17 +2880,69 @@ function saveSrsSettings() {
   renderList();
 }
 
+// ---------- テスト用の日付送り ----------
+// 「登録・管理」の「復習（今日の分）」から始める。テスト中は保存も同期もしない（save・saveSync・syncNow・scheduleSync で止める）。
+// 終えるときは再読み込みする（端末に保存してある、テストを始める前のデータで開き直す）
+function testBlocked() {
+  if (!testOn()) return false;
+  alert('テスト中は使えません。「テストを終える」（再読み込み）のあとで操作してください。');
+  return true;
+}
+function startTest() {
+  if (testOn()) return;
+  if (syncing) { alert('同期中です。同期が終わってから、もう一度押してください。'); return; }
+  if (!confirm('テスト用の日付送りを始めます。\n\nテスト中に解いた記録や変更は、保存も同期もされません。\n終えるときは再読み込みします（現実の日付と、テストを始める前のデータに戻ります）。')) return;
+  clearTimeout(syncTimer);  // 予約済みの自動同期を取り消す（未送信の印は端末に残るので、再読み込みのあとで同期される）
+  state = JSON.parse(JSON.stringify(state));  // テストは複製で動かす（本番のデータには触らない）
+  testDays = 0;
+  document.body.classList.add('testing');
+  setSyncState(syncState);
+  renderTest();
+}
+function testNextDay() {
+  if (!testOn()) return;
+  testDays++;
+  renderTest();
+}
+function endTest() { location.reload(); }
+const testDayLabel = () => { const [, m, d] = srsDayKey(appNow()).split('-'); return `${+m}/${+d}`; };
+function renderTest() {
+  $('#testBar').hidden = !testOn();
+  if (testOn()) $('#testBarText').textContent = `テスト中：${testDays}日後（${testDayLabel()}）`;
+  renderList();
+  if (!$('#viewManage').hidden) renderSrsSettings();
+  if (testOn() && !$('#viewQuiz').hidden && quiz.today && quiz.phase === 'msg') todayShow();  // 「今日の分はありません」などの表示を、進めた日で出し直す
+}
+// 「復習（今日の分）」の欄に出す、テスト用の日付送りの部分
+function testPanelHtml() {
+  if (!testOn()) {
+    return '<div class="srs-test"><button class="small" data-test="start">テスト用の日付送り</button>' +
+      '<span class="muted">日付を1日ずつ進めて、復習の予定を確かめます（記録は保存・同期されません）</span></div>';
+  }
+  const cfg = srsCfg(), qs = srsTargetQuestions(), plan = currentPlan(), now = appNow();
+  const due = srsDueToday({ questions: qs, qRecords: state.qRecords, cfg, now });
+  const row = x => `<li>${x.done ? '✓ ' : ''}${esc(shortCat(x.q.cat))}／${esc(x.q.title)}：${esc(x.q.q)}</li>`;
+  return '<div class="srs-test on">' +
+    `<div class="srs-test-head"><b>テスト中：${testDays}日後（${testDayLabel()}）</b>` +
+    '<button class="small" data-test="next">＋1日</button><button class="small" data-test="end">テストを終える</button></div>' +
+    `<div>${srsProgressLabel(plan)}（新しい問題の枠：${plan.newAllowed}問）</div>` +
+    `<div>この日に期限が来ている復習：${due.length}問${due.length ? '（✓は今日解いた問題）' : ''}</div>` +
+    (due.length ? `<ol>${due.map(row).join('')}</ol>` : '') +
+    '<div class="muted" style="font-size:13px">テスト中に解いた記録・変更は、保存も同期もされません。終えると、現実の日付とテスト前のデータに戻ります。</div>' +
+    '</div>';
+}
+
 // アプリを開いたとき：今日の分が残っていれば、すぐ1問目
 let routedDay = null;
 function startApp() {
-  routedDay = srsDayKey(Date.now());
+  routedDay = srsDayKey(appNow());
   if (todayHasWork()) return openToday();
   showHome();
 }
 // ホーム画面のアプリは開きっぱなしのことがあるので、日付が変わってから戻ってきたときも同じようにする
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  const day = srsDayKey(Date.now());
+  const day = srsDayKey(appNow());
   if (day === routedDay) return;
   routedDay = day;
   const el = document.activeElement;
@@ -2916,7 +3015,7 @@ function saveQuestion() {
   const it = getItem($('#qfItem').value);
   const text = $('#qfQ').value.trim(), answer = cleanText($('#qfAnswer').value);
   if (!it || !text || !answer) { $('#qfMsg').textContent = '出典・答え・問題文をすべて入力してください'; return; }
-  const now = Date.now();
+  const now = appNow();
   if (quiz.editingId) {
     const q = state.questions.find(x => x.id === quiz.editingId);
     // 復習履歴をリセットする：記録を消し、その日時を問題に残す（同期で、もう1台の端末から古い記録が戻らないように）
@@ -2939,7 +3038,7 @@ function deleteQuestion() {
   if (!q || !confirm(`「${q.q}」を削除します。この問題の記録も消えます。よろしいですか？`)) return;
   state.questions = state.questions.filter(x => x.id !== q.id);
   delete state.qRecords[q.id];
-  state.deleted[q.id] = Date.now();
+  state.deleted[q.id] = appNow();
   save(true); resetQuizForm(); renderQuizList(); renderList();
 }
 function quizAfterRemoteChange() {
@@ -2956,7 +3055,7 @@ function quizAfterRemoteChange() {
 $('#qTabPlay').addEventListener('click', () => setQuizTab('play'));
 $('#qRate').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) setRating(+b.dataset.r); });
 $('#qStop').addEventListener('click', () => {
-  state.srs = Object.assign(srsCfg(), { stop: srsDayKey(Date.now()) });  // 設定の変更ではないので updatedAt は変えない
+  state.srs = Object.assign(srsCfg(), { stop: srsDayKey(appNow()) });  // 設定の変更ではないので updatedAt は変えない
   save(true);
   quiz.extra = false;
   todayShow(); scrollToTop();
@@ -2965,13 +3064,24 @@ $('#qTodayMsg').addEventListener('click', e => {
   const b = e.target.closest('[data-today-act]');
   if (!b) return;
   const act = b.dataset.todayAct;
-  if (act === 'night') { quiz.nightOkDay = srsDayKey(Date.now()); todayShow(); }
+  if (act === 'night') { quiz.nightOkDay = srsDayKey(appNow()); todayShow(); }
   else if (act === 'more') { quiz.extra = true; todayShow(); }
   else if (act === 'home') showHome();
   else if (act === 'settings') { openManage(); $('#srsCard').scrollIntoView(); }
   else if (act === 'page') { selectItem(b.dataset.id); setPhase('read'); }
 });
 $('#srsCard').addEventListener('change', e => { if (e.target.closest('input, select')) saveSrsSettings(); });
+$('#srsCard').addEventListener('click', e => {
+  const b = e.target.closest('[data-test]');
+  if (!b) return;
+  ({ start: startTest, next: testNextDay, end: endTest })[b.dataset.test]();
+});
+$('#testBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-test]');
+  if (!b) return;
+  if (b.dataset.test === 'show') { openManage(); $('#srsCard').scrollIntoView({ block: 'start' }); }
+  else ({ next: testNextDay, end: endTest })[b.dataset.test]();
+});
 $('#qTabList').addEventListener('click', () => setQuizTab('list'));
 $('#qRange').addEventListener('change', e => { state.settings.qRange = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
 $('#qPri').addEventListener('change', e => { state.settings.qPri = e.target.value; save(); quiz.lap = 1; buildQuizList(); showQuestion(); });
@@ -2984,7 +3094,7 @@ $('#qMode').addEventListener('change', e => {
 });
 let qHintTimer = null;
 $('#qInput').addEventListener('input', () => {
-  if (!quiz.startedAt) quiz.startedAt = Date.now();
+  if (!quiz.startedAt) quiz.startedAt = Date.now();  // 実時間（経過時間の計測）
   clearTimeout(qHintTimer);
   if ($('#qHintBox').hidden || !quiz.hint) return;
   qHintTimer = setTimeout(() => {  // ヒントで見せた部分まで書いたら、ヒントを消す
@@ -3027,7 +3137,7 @@ const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'r
 let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
 let syncState = sync.token ? 'idle' : 'off';
 let syncErr = '', syncing = false, syncAgain = false, syncTimer = null;
-function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { /* 保存できなくても続行 */ } }
+function saveSync() { if (testOn()) return; try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { /* 保存できなくても続行 */ } }
 
 function syncDoc(s) {
   const d = { v: 2 };
@@ -3080,7 +3190,7 @@ async function pullGist() {
 }
 
 async function syncNow() {
-  if (!sync.token) return;
+  if (testOn() || !sync.token) return;  // テスト中は同期しない（自動同期・アプリに戻ったとき・電波が戻ったとき・ボタン、すべてここを通る）
   if (syncing) { syncAgain = true; return; }
   clearTimeout(syncTimer);
   if (!navigator.onLine) { setSyncState('offline'); return; }
@@ -3089,6 +3199,8 @@ async function syncNow() {
   try {
     if (!sync.gistId) { sync.gistId = await findOrCreateGist(); saveSync(); }
     const text = await pullGist();
+    // 読み込みを待つ間にテストを始めていたら、手元への反映も Gist への書き戻しもせずにやめる
+    if (testOn()) { setSyncState('idle'); return; }
     let remote = null;
     try { remote = text ? JSON.parse(text) : null; } catch (e) { remote = null; }
     const local = syncDoc(state);
@@ -3102,7 +3214,7 @@ async function syncNow() {
     if (out !== text) {
       await gh(`/gists/${sync.gistId}`, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: out } } }) });
     }
-    sync.lastSync = Date.now(); sync.pending = false; saveSync();
+    sync.lastSync = Date.now(); sync.pending = false; saveSync();  // 実時間（同期の管理用。テスト中は同期しない）
     setSyncState('ok');
   } catch (e) {
     if (e.status === 404) { sync.gistId = null; saveSync(); }  // Gistが削除されていたら、次回作り直す
@@ -3114,7 +3226,7 @@ async function syncNow() {
   }
 }
 function scheduleSync() {
-  if (!sync.token) return;
+  if (testOn() || !sync.token) return;
   sync.pending = true; saveSync();
   clearTimeout(syncTimer);
   syncTimer = setTimeout(syncNow, 2000);
@@ -3141,6 +3253,12 @@ function afterRemoteChange() {
 
 function setSyncState(st) {
   syncState = st;
+  if (testOn()) {
+    $('#syncStatus .label').textContent = 'テスト中（同期を止めています）';
+    for (const el of [$('#syncStatus .sync-dot'), $('#mobileSyncDot')]) el.className = 'sync-dot';
+    renderSyncCard();
+    return;
+  }
   const t = sync.lastSync ? fmtDate(sync.lastSync) : '';
   const label = {
     off: '同期：未接続',
@@ -3169,6 +3287,7 @@ function renderSyncCard() {
 }
 
 $('#syncConnect').addEventListener('click', async () => {
+  if (testBlocked()) return;
   const token = $('#tokenInput').value.trim();
   if (!token) return;
   $('#tokenInput').value = '';
@@ -3185,6 +3304,7 @@ $('#syncConnect').addEventListener('click', async () => {
 });
 $('#syncNowBtn').addEventListener('click', () => syncNow());
 $('#syncDisconnect').addEventListener('click', () => {
+  if (testBlocked()) return;
   if (!confirm('この端末の同期の接続を解除します（トークンをこの端末から消します。Gistのデータと、この端末のデータは残ります）。よろしいですか？')) return;
   sync = {}; saveSync(); setSyncState('off');
   $('#syncMsg').textContent = '接続を解除しました。';
@@ -3195,7 +3315,7 @@ $('#syncStatus').addEventListener('click', () => {
 });
 // アプリに戻ってきたとき・電波が戻ったときに同期
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && sync.token && (sync.pending || Date.now() - (sync.lastSync || 0) > 15000)) syncNow();
+  if (document.visibilityState === 'visible' && sync.token && (sync.pending || Date.now() - (sync.lastSync || 0) > 15000)) syncNow();  // 実時間（同期の管理用。テスト中は同期しない）
 });
 window.addEventListener('online', () => { if (sync.token) syncNow(); });
 window.addEventListener('offline', () => { if (sync.token && !syncing) setSyncState('offline'); });
@@ -3246,11 +3366,11 @@ $('#viewPractice').addEventListener('touchstart', e => {
   const t = e.touches[0];
   const edge = 24;
   swipe = (e.touches.length === 1 && cur.phase !== 'write' && !e.target.closest('input, textarea, select')
-    && t.clientX > edge && t.clientX < window.innerWidth - edge) ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+    && t.clientX > edge && t.clientX < window.innerWidth - edge) ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;  // 実時間（スワイプの速さ）
 }, { passive: true });
 $('#viewPractice').addEventListener('touchend', e => {
   if (!swipe) return;
-  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, dt = Date.now() - swipe.at;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, dt = Date.now() - swipe.at;  // 実時間（スワイプの速さ）
   swipe = null;
   const selecting = (document.getSelection() || '').toString().trim();
   if (Math.abs(dx) >= 80 && Math.abs(dx) >= 2 * Math.abs(dy) && dt <= 600 && !selecting && cur.phase !== 'write') {
@@ -3280,7 +3400,7 @@ $('#mode').addEventListener('change', e => {
 let draftTimer = null;
 let hintTimer = null;
 $('#input').addEventListener('input', () => {
-  if (!cur.startedAt) cur.startedAt = Date.now();
+  if (!cur.startedAt) cur.startedAt = Date.now();  // 実時間（経過時間の計測）
   updateCount();
   clearTimeout(hintTimer);
   if (!$('#hintBox').hidden && cur.hint) {

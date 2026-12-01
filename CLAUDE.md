@@ -33,6 +33,7 @@
 | `vendor/ts-fsrs-5.4.2.umd.js`, `vendor/ts-fsrs-LICENSE.txt` | FSRS ライブラリ（MIT）とライセンス |
 | `tests/srs_test.js` | 復習（FSRS）と同期のマージのテスト（Deno） |
 | `tests/compare_test.js` | 答え合わせ（文字単位の比較と表記ゆれ）のテスト（Deno） |
+| `tests/guard_test.js` | コードの決まりごと（日付は `appNow()` を通す・テスト中は保存と同期を止める）のテスト（Deno） |
 | `総論第N章.txt` | 本文の登録用ファイル（「まとめて登録」の形式） |
 | `問題_総論第N章.txt` | 問題の登録用ファイル（1行目が `# 問題`） |
 | `tools/` | 登録用ファイルを作る Python スクリプト（PDF の行の取り出し・改行の復元・問題ファイルの生成） |
@@ -83,6 +84,7 @@ TZ=Asia/Tokyo deno test --allow-read tests/
   - `// ==== SRS-CORE BEGIN` 〜 `END`：今日の分の計算（FSRS）と同期のマージ（`mergeDocs`）
   - `// ==== COMPARE-CORE BEGIN` 〜 `END`：答え合わせの比較と表記ゆれの対応表（`VARIANTS`）。外から使ってよいのは `PUNCT`・`DIFF_LIMIT`・`esc` だけ
 - 画面の確認は、ローカルで `python3 -m http.server` を立ててブラウザで開く
+- 復習の予定は、「登録・管理」→「復習（今日の分）」の「テスト用の日付送り」で、日付を進めて確かめられる（保存・同期はしない。再読み込みで戻る）
 
 ## 作業ルール
 1. 実装の前に `docs/spec.md` を読む。依頼が仕様と矛盾する場合は、実装せずに矛盾点を報告して指示を待つ
@@ -92,6 +94,8 @@ TZ=Asia/Tokyo deno test --allow-read tests/
    - 同期では古い形式の端末と新しい形式の端末が混ざるので、`mergeDocs()` でも両方の形式を扱えるようにする
    - 同期するフィールドを増やすときは `SYNC_FIELDS`・`blankState()`・`mergeDocs()`（置き換えの分岐を含む）の3か所をそろえる
 4. 項目を並べる処理は、共通の並べ替え（`orderedItems()`＝`srsSortItems()`）を必ず使う（独自に並べ替えない。`state.items` の配列の順も使わない）。並び順に関わる変更をしたら、テストを実行する
+5. 日付・時刻は共通の `appNow()` を使う（`Date.now()`・`new Date()` を直接使わない）。経過時間の計測・ID・同期の管理用など、実際の時刻が必要な行だけ `Date.now()` を使い、行に「実時間」と書く
+6. 端末への保存は `save()`・`saveSync()`、Gist との通信は `syncNow()` だけを通す（テスト用の日付送りの間は、この入口で保存と同期を止めている）。新しい保存・通信の経路を作らない
 
 ## これまでの取り決め
 - 返答・コメント・画面の文言は日本語。画面の文言は短く、専門用語を避ける

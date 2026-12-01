@@ -95,3 +95,30 @@ Deno.test('表記ゆれ：違う箇所と抜けが混ざっても、それぞれ
   assertEquals(r.eq, 9);
   assertEquals(r.total, 11);
 });
+
+// ---------- 採点前のそろえ処理（スペース・改行・全角半角。句読点の違いはそろえない） ----------
+Deno.test('そろえ処理：模範解答にないスペース・改行を入れても不正解にならない', () => {
+  for (const w of ['土地 及び建物', '土地　及び　建物', '土地\n及び建物', ' 土地及び建物 ']) {
+    const r = check('土地及び建物', w);
+    assertEquals([w, r.score, r.miss, r.extra], [w, 100, 0, 0]);
+    assert(!r.html.includes('d-miss') && !r.html.includes('d-extra'), r.html);
+  }
+});
+
+Deno.test('そろえ処理：カッコ・英数字の全角と半角は、違いにしない', () => {
+  assertEquals(check('価格（正常価格）', '価格(正常価格)').score, 100);
+  assertEquals(check('価格(正常価格)', '価格（正常価格）').score, 100);
+  assertEquals(check('第１節 ＡＢＣ１２３', '第1節 ABC123').score, 100);
+});
+
+Deno.test('そろえ処理：「、」を「，」で書いたら違いとして出す（句読点はそろえない）', () => {
+  const r = check('価格、賃料', '価格，賃料');
+  assert(r.score < 100);
+  assertEquals([r.miss, r.extra], [1, 1]);
+  assert(r.html.includes('d-miss'), r.html);
+});
+
+Deno.test('そろえ処理：表記ゆれの判定より前に行う（スペースを挟んだ表記ゆれも正解）', () => {
+  const r = check('土地及び建物', '土地 およ び 建物');
+  assertEquals([r.score, r.vari], [100, 1]);
+});

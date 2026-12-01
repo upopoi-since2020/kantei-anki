@@ -9,8 +9,8 @@ const html = await Deno.readTextFile(new URL('index.html', root));
 const begin = html.indexOf('// ==== SRS-CORE BEGIN'), end = html.indexOf('// ==== SRS-CORE END');
 assert(begin > 0 && end > begin, 'SRS-CORE の範囲が見つからない');
 const core = new Function(html.slice(begin, end) +
-  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues };')();
-const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues } = core;
+  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues, srsDueToday };')();
+const { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues, srsDueToday } = core;
 
 const CH5 = '総論 第５章 鑑定評価の基本的事項', CH1 = '総論 第１章 不動産の鑑定評価に関する基本的考察';
 const cfg = { ...SRS_DEFAULTS };
@@ -490,4 +490,29 @@ Deno.test('並び順：番号の順とファイルの順が違う見出しを見
   assertEquals(srsTitleOrderIssues(['前文', '第２節 二', '第１節 一', '第３節 三']), ['第１節 一']);
   assertEquals(srsTitleOrderIssues(['前文', '第１節 一', '第１節 一の続き', '第２節 二']), []);  // 番号が同じなのは問題にしない
   assertEquals(srsTitleKey('メモ'), [Infinity]);
+});
+
+// ---------- テスト用の日付送り：その日に復習に出る問題 ----------
+Deno.test('日付送り：日付を進めると、期限が来た日から復習に出る（今日の分の数も変わる）', () => {
+  const qs = [Q('q1', 'A'), Q('q2', 'A')];
+  const rs = { q1: [rec(at(12, 1, 10), 100)], q2: [rec(at(12, 1, 10, 5), 100)] };  // 12/1 に2問とも Good
+  const due = srsDayStart(+srsReplay(rs.q1, cfg).due);
+  const dayMs = 864e5, base = at(12, 1, 12);
+  let first = null;
+  for (let d = 1; d <= 60 && first === null; d++) {
+    const now = base + d * dayMs;  // 「＋1日」を d 回押したときの今
+    const list = srsDueToday({ questions: qs, qRecords: rs, cfg, now });
+    if (list.length) first = { d, now, list };
+    else assertEquals(plan(qs, rs, now).dueCount, 0);
+  }
+  assert(first, '60日以内に期限が来ない');
+  assertEquals(srsDayStart(first.now), due);  // 期限の日にはじめて出る
+  assertEquals(first.list.map(x => [x.q.id, x.done]), [['q1', false], ['q2', false]]);
+  const p = plan(qs, rs, first.now);
+  assertEquals(p.dueCount, 2);
+  assertEquals(srsProgressLabel(p), '今日の分 0 / 2');
+  // その日に1問解くと、解いた印が付き、今日の分の数が進む
+  rs.q1.push(rec(first.now + 60e3, 100));
+  assertEquals(srsDueToday({ questions: qs, qRecords: rs, cfg, now: first.now + 120e3 }).map(x => x.done), [true, false]);
+  assertEquals(srsProgressLabel(plan(qs, rs, first.now + 120e3)), '今日の分 1 / 2');
 });
