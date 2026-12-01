@@ -1641,6 +1641,12 @@ async function setWake(on) {
   }
   renderWake();
 }
+// ボタンはスマホ表示（画面幅 760px 以下）の「読む」画面だけに出す（PC では画面が消えて困ることがないため）
+function showWakeButton() {
+  const show = cur.phase === 'read' && isMobile();
+  if (!show) setWake(false);
+  $('#btnWake').hidden = !show;
+}
 function renderWake() {
   const on = !!wakeLock;
   $('#btnWake').classList.toggle('on', on);
@@ -1664,7 +1670,7 @@ function applyModeLabels() {
     for (const opt of $(sel).options) opt.textContent = MODE_LABELS[opt.value][short];
   }
 }
-matchMedia('(max-width: 760px)').addEventListener('change', applyModeLabels);
+matchMedia('(max-width: 760px)').addEventListener('change', () => { applyModeLabels(); showWakeButton(); });
 
 // ---------- 集中モード（PC の本文の画面だけ。F キーかボタンで出入りする） ----------
 function setFocusMode(on) {
@@ -1721,9 +1727,9 @@ function selectItem(id) {
 
 function setPhase(p) {
   cur.phase = p;
-  if (p !== 'read') setWake(false);  // 「書く」などに移ったら、画面を消さない設定は解除
-  // 「読む」では画面を消さないボタン、「書く」では判定方法の欄を、タブの右に出す
-  $('#btnWake').hidden = p !== 'read';
+  // 「読む」では画面を消さないボタン（スマホ表示だけ）、「書く」では判定方法の欄を、タブの右に出す。
+  // 「書く」などに移ったら、画面を消さない設定は解除
+  showWakeButton();
   $('#mode').hidden = p === 'read';
   $('#readArea').hidden = p !== 'read';
   $('#writeArea').hidden = p !== 'write';
