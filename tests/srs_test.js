@@ -9,8 +9,8 @@ const html = await Deno.readTextFile(new URL('index.html', root));
 const begin = html.indexOf('// ==== SRS-CORE BEGIN'), end = html.indexOf('// ==== SRS-CORE END');
 assert(begin > 0 && end > begin, 'SRS-CORE の範囲が見つからない');
 const core = new Function(html.slice(begin, end) +
-  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank };')();
-const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank } = core;
+  '\nreturn { SRS_DEFAULTS, srsDayKey, srsDayStart, srsAutoRating, srsRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsWeekStats, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues };')();
+const { SRS_DEFAULTS, srsDayKey, srsAutoRating, srsReplay, srsResolveCats, srsTargets, mergeRecordMap, srsPlan, srsProgressLabel, srsNextToWrite, srsNextPageLabel, mergeDocs, srsSortItems, srsSortQuestions, srsNextOrder, srsScopeDoneLabel, srsChapterRank, srsTitleKey, srsTitleOrderIssues } = core;
 
 const CH5 = '総論 第５章 鑑定評価の基本的事項', CH1 = '総論 第１章 不動産の鑑定評価に関する基本的考察';
 const cfg = { ...SRS_DEFAULTS };
@@ -341,7 +341,7 @@ Deno.test('並び順：章の順は目次の順。目次にない分類は最後
   assertEquals(srsChapterRank('総論 第１０章 仮', CHAPS), -1);  // 第１章と取り違えない
 });
 
-Deno.test('並び順：order のない項目（取り込み直す前の項目）は、その章の最後に、登録日時の順', () => {
+Deno.test('並び順：番号を読み取れないタイトルは、その章の最後に、登録日時の順', () => {
   const items = [it5('a', '古い項目2', null, 50), it5('b', '前文', 1, 300), it5('c', '古い項目1', null, 40), it5('d', '第１節', 2, 301),
     { id: 'n', cat: '総論 第６章 地域分析及び個別分析', title: '前文', order: 1, created: 1 }];
   assertEquals(ids(srsSortItems(items, CHAPS)), ['b', 'd', 'c', 'a', 'n']);
@@ -354,6 +354,9 @@ Deno.test('並び順：「1件ずつ登録」で追加した項目は、その�
   assertEquals(o, 6);
   items.unshift(it5('add', '自分で足した項目', o, 999));
   assertEquals(ids(srsSortItems(items, CHAPS)), ['c1', 'old0', 'n1', 'n2', 'old2', 'n3', 'add']);
+  // 番号のあるタイトルなら、番号の位置に入る
+  const withNo = [...items, it5('add2', '第２節 自分で足した項目', srsNextOrder(items, CH5), 1000)];
+  assertEquals(ids(srsSortItems(withNo, CHAPS)), ['c1', 'old0', 'n1', 'n2', 'old2', 'add2', 'n3', 'add']);
   // 章に order のある項目がなければ order を付けない（登録日時がいちばん新しいので、章の最後に並ぶ）
   assertEquals(srsNextOrder([it5('a', 'x', null, 1)], CH5), undefined);
   assertEquals(srsNextOrder(items, '総論 第６章'), undefined);
@@ -420,4 +423,71 @@ Deno.test('同期：端末ごとに配列の順が違っていても、並び・
   assertEquals(JSON.parse(results[0]), [['c1', 'old0', 'n1', 'n2', 'old2', 'n3', 'x'], 'n1', ['q2', 'q1', 'q3']]);
   // order は同期で残る
   assertEquals(mergeDocs(doc({ items }), doc({})).items.find(it => it.id === 'n2').order, 3);
+});
+
+// ---------- 並び順：タイトルの番号（節の番号順） ----------
+Deno.test('並び順：order がなくても（取り込み直す前でも）、番号の順に並ぶ', () => {
+  const items = ch5Items().map(({ order, ...it }) => it);  // order を消す。登録順は 前文・第２節・第１節…
+  assertEquals(ids(srsSortItems(items, CHAPS)), ['old0', 'n1', 'n2', 'old2', 'n3']);
+  assertEquals(srsNextToWrite(srsSortItems(items, CHAPS), [CH5], { old0: [rec(1, 90)], old2: [rec(2, 90)] }, 'all').id, 'n1');
+});
+
+Deno.test('並び順：番号は数値で比べる（10 は 2 より後、ⅩⅠ は Ⅹ より後、全角・半角は同じ）', () => {
+  const titles = ['第１０節 十', '第2節 二', '第２節 Ⅹ 十', '第２節 ⅩⅠ 十一', '第２節 Ⅱ 二', '第２節 Ⅱ １０．十', '第２節 Ⅱ ２．二', '前文'];
+  const items = titles.map((t, i) => it5('t' + i, t, null, 100 - i));
+  assertEquals(srsSortItems(items, CHAPS).map(it => it.title),
+    ['前文', '第2節 二', '第２節 Ⅱ 二', '第２節 Ⅱ ２．二', '第２節 Ⅱ １０．十', '第２節 Ⅹ 十', '第２節 ⅩⅠ 十一', '第１０節 十']);
+});
+
+Deno.test('並び順：留意事項は、その見出しの下の項目より後。中は ①② → ア・イ の順', () => {
+  const titles = [
+    '第１節 Ⅰ 対象確定条件〔留意事項〕', '第１節 Ⅰ 対象確定条件 ２．（確認）', '第１節 冒頭〔留意事項〕（意義）', '第１節 Ⅱ 想定上の条件',
+    '第１節 Ⅰ 対象確定条件 １．（定義、（１）〜（５）、なお書き）', '第１節 冒頭',
+    '第３節 Ⅰ ３．特定価格〔留意事項〕②イ・ウ 民事再生', '第３節 Ⅰ ３．特定価格〔留意事項〕①法令等', '第３節 Ⅰ ３．特定価格〔留意事項〕②ア 証券化',
+    '第３節 Ⅰ ４．特殊価格', '第３節 Ⅰ ３．特定価格', '第３節 冒頭・Ⅰ 価格', '第１節 Ⅳ・Ⅴ 条件設定の制限',
+  ];
+  const items = titles.map((t, i) => it5('t' + i, t, null, i));
+  assertEquals(srsSortItems(items, CHAPS).map(it => it.title), [
+    '第１節 冒頭', '第１節 冒頭〔留意事項〕（意義）',
+    '第１節 Ⅰ 対象確定条件 １．（定義、（１）〜（５）、なお書き）', '第１節 Ⅰ 対象確定条件 ２．（確認）', '第１節 Ⅰ 対象確定条件〔留意事項〕',
+    '第１節 Ⅱ 想定上の条件', '第１節 Ⅳ・Ⅴ 条件設定の制限',
+    '第３節 冒頭・Ⅰ 価格', '第３節 Ⅰ ３．特定価格',
+    '第３節 Ⅰ ３．特定価格〔留意事項〕①法令等', '第３節 Ⅰ ３．特定価格〔留意事項〕②ア 証券化', '第３節 Ⅰ ３．特定価格〔留意事項〕②イ・ウ 民事再生',
+    '第３節 Ⅰ ４．特殊価格',
+  ]);
+});
+
+Deno.test('並び順：番号が同じ項目は order（ファイル内での順番）の順。order と番号が食い違っても番号を優先', () => {
+  const items = [it5('a', '第１節 メモ２', 3, 1), it5('b', '第１節 メモ１', 2, 2), it5('c', '前文', 9, 3)];
+  assertEquals(ids(srsSortItems(items, CHAPS)), ['c', 'b', 'a']);
+});
+
+// 全章ファイル（総論第N章.txt）：順番と登録日時を外してばらばらにしても、ファイルの順（条文の順）に戻ること。
+// 新しい章ファイルや、分け直したファイルで番号の読み取りが崩れたら、ここで失敗する
+Deno.test('並び順：リポジトリの全章ファイルが、番号の順でファイルの順に並ぶ', async () => {
+  const files = [];
+  for await (const e of Deno.readDir(root)) if (/^(総論|各論)第\d+章\.txt$/.test(e.name)) files.push(e.name);
+  assert(files.length >= 5, '章ファイルが見つからない');
+  for (const f of files.sort()) {
+    const text = await Deno.readTextFile(new URL(f, root));
+    let cat = '';
+    const items = [];
+    for (const line of text.split(/\r?\n/)) {
+      let m;
+      if ((m = line.match(/^[#＃]{2}\s*(.+)$/))) items.push({ id: 'i' + items.length, cat, title: m[1].trim(), created: 0 });
+      else if ((m = line.match(/^[#＃]\s*(.+)$/))) cat = m[1].trim();
+    }
+    const expected = items.map(it => it.title);
+    assertEquals(srsTitleOrderIssues(expected), [], f);
+    for (let seed = 1; seed <= 3; seed++) {
+      const mixed = shuffle(items, seed).map((it, i) => ({ ...it, created: 1000 - i }));  // 登録順もばらばら
+      assertEquals(srsSortItems(mixed, CHAPS).map(it => it.title), expected, f);
+    }
+  }
+});
+
+Deno.test('並び順：番号の順とファイルの順が違う見出しを見つける', () => {
+  assertEquals(srsTitleOrderIssues(['前文', '第２節 二', '第１節 一', '第３節 三']), ['第１節 一']);
+  assertEquals(srsTitleOrderIssues(['前文', '第１節 一', '第１節 一の続き', '第２節 二']), []);  // 番号が同じなのは問題にしない
+  assertEquals(srsTitleKey('メモ'), [Infinity]);
 });

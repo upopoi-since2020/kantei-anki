@@ -51,8 +51,8 @@
 
 `state` の中身（`blankState()` で形を決めている）：
 - 同期するもの（`SYNC_FIELDS`）
-  - `items`：本文の項目 `{ id, cat, title, text, created, updatedAt, order?, priority? }`。`order` は本文ファイル内での順番（条文の順）
-    - 並び順は「章の順（目次の順）→ `order`」（`orderedItems()`・`srsSortItems()`）。`order` がない項目は章の最後に `created` の順。配列の順（登録順）は並び順に使わない
+  - `items`：本文の項目 `{ id, cat, title, text, created, updatedAt, order?, priority? }`。`order` は本文ファイル内での順番
+    - 並び順は「章の順（目次の順）→ タイトルの番号の順（節の番号順。`srsTitleKey()`）→ `order` → `created`」（`orderedItems()`・`srsSortItems()`）。配列の順（登録順）は並び順に使わない
   - `deleted`：削除した項目・問題の ID → 削除日時
   - `records`：項目 ID → 「書く」の記録 `{ at, score, miss, extra, hints, mode, sec }` の配列
   - `tocRecords`：`範囲#深さ` → 目次の記録の配列
@@ -91,6 +91,7 @@ TZ=Asia/Tokyo deno test --allow-read tests/
    - 読み込み時の移行は `blankState()` に書く（バックアップの読み込みも `blankState()` を通る）
    - 同期では古い形式の端末と新しい形式の端末が混ざるので、`mergeDocs()` でも両方の形式を扱えるようにする
    - 同期するフィールドを増やすときは `SYNC_FIELDS`・`blankState()`・`mergeDocs()`（置き換えの分岐を含む）の3か所をそろえる
+4. 項目を並べる処理は、共通の並べ替え（`orderedItems()`＝`srsSortItems()`）を必ず使う（独自に並べ替えない。`state.items` の配列の順も使わない）。並び順に関わる変更をしたら、テストを実行する
 
 ## これまでの取り決め
 - 返答・コメント・画面の文言は日本語。画面の文言は短く、専門用語を避ける
