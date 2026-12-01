@@ -122,3 +122,74 @@ Deno.test('そろえ処理：表記ゆれの判定より前に行う（スペー
   const r = check('土地及び建物', '土地 およ び 建物');
   assertEquals([r.score, r.vari], [100, 1]);
 });
+
+// ---------- 表記ゆれの判定ルール（2026-12-01）：基準の漢字はひらがななら正解、違う漢字は不正解 ----------
+const ch2Preface = async () => {
+  const text = await Deno.readTextFile(new URL('../総論第2章.txt', import.meta.url));
+  const m = text.match(/## 前文\n([\s\S]*?)\n## /);
+  return m[1].trim();
+};
+
+Deno.test('表記ルール：第２章の前文で「成る」を「なる」、「初めて」を「はじめて」と書くと正解になり、違いが表示される', async () => {
+  const orig = await ch2Preface();
+  assert(orig.includes('二面から成る') && orig.includes('まって初めて'));
+  const r = check(orig, orig.replace('成る', 'なる').replace('初めて', 'はじめて'));
+  assertEquals([r.score, r.miss, r.extra, r.vari], [100, 0, 0, 2]);
+  assert(r.html.includes('<span class="d-var">成る</span><span class="d-var-note">〔なる〕</span>'), r.html);
+  assert(r.html.includes('<span class="d-var">初めて</span><span class="d-var-note">〔はじめて〕</span>'), r.html);
+});
+
+Deno.test('表記ルール：「初めて」を「始めて」と書くと不正解', async () => {
+  const orig = await ch2Preface();
+  const r = check(orig, orig.replace('初めて', '始めて'));
+  assert(r.score < 100);
+  assertEquals(r.vari, 0);  // 表記ちがいにはしない
+  assert(r.html.includes('<span class="d-miss">初めて</span><span class="d-extra">始めて</span>'), r.html);  // 表の語は1つのまとまりで比べるので、語全体が抜け・誤りになる
+});
+
+Deno.test('表記ルール：キーワードになる名詞（価格など）は、ひらがなで書くと不正解', () => {
+  for (const [o, w] of [['不動産の価格', '不動産のかかく'], ['地域要因', 'ちいきよういん'], ['最有効使用', 'さいゆうこうしよう']]) {
+    const r = check(o, w);
+    assert(r.score < 100, o);
+    assertEquals(r.vari, 0);
+  }
+});
+
+Deno.test('表記ルール：基準の漢字を違う漢字で書くと不正解（「恐れ」を「虞」）。ひらがななら正解', () => {
+  const r = check('支障を生ずる恐れがある', '支障を生ずる虞がある');
+  assert(r.score < 100);
+  assertEquals([r.miss, r.extra, r.vari], [2, 1, 0]);
+  assert(r.html.includes('<span class="d-miss">恐れ</span><span class="d-extra">虞</span>'), r.html);
+  assertEquals(check('支障を生ずる恐れがある', '支障を生ずるおそれがある').score, 100);
+});
+
+Deno.test('表記ルール：基準がひらがなの語は、対応表にある漢字で書いても正解（「よる」は因る・依る・拠るのどれでも）', () => {
+  for (const w of ['因る', '依る', '拠る', 'よる']) assertEquals(check('鑑定評価による判断', `鑑定評価に${w}判断`).score, 100, w);
+  assertEquals(check('ただし、この限りでない', '但し、この限りでない').score, 100);
+});
+
+Deno.test('表記ルール：「行い得る」は「行いうる」「行いえる」のどちらで書いても正解', () => {
+  for (const w of ['行いうる', '行いえる', 'おこないえる']) {
+    const r = check('誠実に説明を行い得るようにする', `誠実に説明を${w}ようにする`);
+    assertEquals([w, r.score], [w, 100]);
+  }
+});
+
+Deno.test('表記ルール：「向上を図る」を「向上をはかる」と書くと不正解（普通の動詞は対象外）', () => {
+  const r = check('収益性の向上を図ることが重要', '収益性の向上をはかることが重要');
+  assert(r.score < 100);
+  assertEquals(r.vari, 0);
+});
+
+Deno.test('表記ルール：つなぎの言い回し（〜に応じて・〜に対して など）は、ひらがなで書いても正解', () => {
+  const pairs = [['態様に応じて', '態様におうじて'], ['依頼者に対して', '依頼者にたいして'], ['取引等に際して', '取引等にさいして'],
+    ['条件を踏まえて', '条件をふまえて'], ['基本理念に即して', '基本理念にそくして'], ['社会経済情勢の下で', '社会経済情勢のもとで'],
+    ['確認を行った上で', '確認をおこなったうえで'], ['常に変化', 'つねに変化'], ['能力の如何', '能力のいかん']];
+  for (const [o, w] of pairs) assertEquals([o, check(o, w).score], [o, 100]);
+});
+
+Deno.test('表記ルール：対応表に、名詞や普通の動詞を入れていない', () => {
+  const all = new Set(VARIANTS.flat());
+  for (const w of ['見込み', '図る', '置く', '見出', '分か', '他の', '価格', '更地']) assert(!all.has(w), w);
+  assert(all.has('見込ま'));  // 「見込まれる」は残す
+});
