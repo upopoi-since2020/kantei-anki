@@ -790,10 +790,12 @@ function srsChapterRank(cat, chapKeys) {
   return chapKeys.findIndex(c => k.startsWith(c) && !/^\d/.test(k.slice(c.length)));
 }
 // タイトルの番号から、章の中での並び順のキーを作る（鑑定評価基準の構成と同じ順）。
-//   [節, Ⅰ・Ⅱ…, １．２．…, 留意事項か, ①②…, ア・イ…] の数値の配列。番号はすべて数値で比べる（全角も NFKC でそろえる）
+//   [節, Ⅰ・Ⅱ…, １．２．…, （１）（２）…, 留意事項か, （１）（２）…, ①②…, ア・イ…] の数値の配列。番号はすべて数値で比べる（全角も NFKC でそろえる）
 //   ・「前文」は章の先頭。「冒頭」は Ⅰ より前（0）
-//   ・〔留意事項〕は、その見出しの下の項目より後（読み取れなかった下の段を最大にする）。留意事項の中は ①② → ア・イ の順
-//   ・「ⅩⅠ」のような組み合わせは足し算（11）。「Ⅳ・Ⅴ」は最初の番号。「（定義、（１）〜（５））」のような括弧の中は読まない
+//   ・「１．（２）商業地」のように「１．」のすぐ後に付いた（数字）は、その下の番号として読む
+//   ・〔留意事項〕は、その見出しの下の項目より後（読み取れなかった下の段を最大にする）。留意事項の中は （１）（２） → ①② → ア・イ の順
+//     （〔留意事項〕のすぐ後の（数字）は番号として読む。例：「Ⅰ〔留意事項〕（２）土壌汚染」「Ⅱ〔留意事項〕（２）③商業施設」）
+//   ・「ⅩⅠ」のような組み合わせは足し算（11）。「Ⅳ・Ⅴ」は最初の番号。上の2つ以外の括弧の中（「（定義、（１）〜（５））」など）は読まない
 //   ・番号を1つも読み取れないタイトル（自分で足したメモなど）は章の最後
 const ROMAN_VAL = { 'Ⅰ': 1, 'Ⅱ': 2, 'Ⅲ': 3, 'Ⅳ': 4, 'Ⅴ': 5, 'Ⅵ': 6, 'Ⅶ': 7, 'Ⅷ': 8, 'Ⅸ': 9, 'Ⅹ': 10, 'Ⅺ': 11, 'Ⅻ': 12 };
 const IROHA_KANA = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ';
@@ -801,7 +803,10 @@ function srsTitleKey(title) {
   const t = String(title || '').trim();
   if (t === '前文') return [-1];
   const ri = t.indexOf('〔留意事項〕');
-  const head = (ri < 0 ? t : t.slice(0, ri)).replace(/（[^）]*）/g, '').replace(/\([^)]*\)/g, '');
+  const head0 = ri < 0 ? t : t.slice(0, ri);
+  const subM = head0.normalize('NFKC').match(/(?:^|[\s・])\d+\.\((\d+)\)/);  // 「１．（２）商業地」の（２）
+  const sub = subM ? +subM[1] : null;
+  const head = head0.replace(/（[^）]*）/g, '').replace(/\([^)]*\)/g, '');
   let sec = null, rom = null, ar = null;
   for (const w of head.split(/[\s・]+/).filter(Boolean)) {
     const n = w.normalize('NFKC');
@@ -812,11 +817,14 @@ function srsTitleKey(title) {
     else if (ar === null && (m = n.match(/^(\d+)\./))) ar = +m[1];
   }
   if (sec === null && rom === null && ar === null) return [Infinity];
-  if (ri < 0) return [sec ?? 0, rom ?? 0, ar ?? 0, 0];
-  const tail = t.slice(ri + 6).trim();
+  if (ri < 0) return [sec ?? 0, rom ?? 0, ar ?? 0, sub ?? 0, 0];
+  let tail = t.slice(ri + 6).trim();
+  const par = tail.normalize('NFKC').match(/^\((\d+)\)/);  // 〔留意事項〕のすぐ後の（１）（２）
+  if (par) tail = tail.replace(/^[（(][0-9０-９]+[）)]/, '');
   const circ = tail.match(/^[①-⑳]/);
   const kana = tail.replace(/^[①-⑳]/, '').match(/^[ア-ノ]/);
-  return [sec ?? 0, rom ?? Infinity, ar ?? Infinity, 1, circ ? circ[0].charCodeAt(0) - 0x245f : 0, kana ? IROHA_KANA.indexOf(kana[0]) + 1 : 0];
+  return [sec ?? 0, rom ?? Infinity, ar ?? Infinity, sub ?? Infinity, 1, par ? +par[1] : 0,
+    circ ? circ[0].charCodeAt(0) - 0x245f : 0, kana ? IROHA_KANA.indexOf(kana[0]) + 1 : 0];
 }
 function cmpKey(a, b) {
   for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = cmpNum(a[i] ?? 0, b[i] ?? 0); if (d) return d; }
