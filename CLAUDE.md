@@ -37,6 +37,7 @@
 | `総論第N章.txt` | 本文の登録用ファイル（「まとめて登録」の形式） |
 | `問題_総論第N章.txt` | 問題の登録用ファイル（1行目が `# 問題`） |
 | `tools/` | 登録用ファイルを作る Python スクリプト（PDF の行の取り出し・改行の復元・問題ファイルの生成） |
+| `kakomon/riron_R8.json` | 過去問（短答式）のデータ。`tools/kakomon_*.py` で作る（`docs/spec.md` 2.6）。元の PDF は `kakomon/pdf/`（`.gitignore` 済み） |
 | `anki/` | 目次の Anki デッキ（.apkg）と、その作成スクリプト（`index.html` の `TOC_RAW` を読む） |
 | `kantei-anki.html` | 旧版（`.gitignore` 済み。リポジトリには入っていない） |
 | `docs/spec.md` | 仕様書 |
