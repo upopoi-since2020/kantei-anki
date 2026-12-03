@@ -1,7 +1,7 @@
 // オフラインでも開けるようにするための Service Worker。
 // つながるときは常に最新を取りに行き（ネットワーク優先）、つながらないときは保存しておいた版を使う。
-const CACHE = 'kantei-anki-v2';
-const ASSETS = ['./', './index.html', './vendor/ts-fsrs-5.4.2.umd.js', './manifest.webmanifest', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'kantei-anki-v3';
+const ASSETS = ['./', './index.html', './vendor/ts-fsrs-5.4.2.umd.js', './manifest.webmanifest', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './kakomon/riron_R8.json'];
 const TIMEOUT_MS = 4000;  // 電波が弱いときは待ちすぎずに保存版を使う
 
 self.addEventListener('install', e => {

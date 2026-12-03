@@ -242,6 +242,24 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--mut
 button.link { padding: 1px 8px; font-size: 12px; font-weight: 400; gap: 6px; }
 .sticky-bar { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0; margin-top: 0; border-top: 1px solid var(--border); }
 
+/* ---- 過去問（短答式） ---- */
+.kk-stats { font-size: 13px; color: var(--muted); margin: 0 0 12px; display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: baseline; }
+.kk-stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+.kk-stats details { flex-basis: 100%; }
+.kk-stats summary { cursor: pointer; width: max-content; }
+.kk-stats table { margin-top: 6px; font-size: 13px; }
+.kk-lead { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+.kk-stmt { font-size: 17px; line-height: 1.85; margin: 0 0 14px; }
+.kk-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kk-btns button { justify-content: center; min-height: 56px; font-size: 17px; font-weight: 600; }
+.kk-verdict { display: flex; gap: 6px 18px; align-items: baseline; flex-wrap: wrap; }
+.kk-verdict .big { font-size: 24px; font-weight: 700; }
+.kk-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }
+.kk-note { font-size: 14px; background: var(--hint-bg); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; }
+.kk-label { font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+.sheet.kk-text { white-space: pre-wrap; min-height: 0; }
+.kk-credit { font-size: 12px; color: var(--muted); margin-top: 24px; line-height: 1.6; overflow-wrap: anywhere; }
+
 /* ---- 問題 ---- */
 .q-meta { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 13px; }
 .q-text { font-size: 19px; font-weight: 600; line-height: 1.6; margin: 6px 0 14px; }
@@ -607,6 +625,42 @@ body { -webkit-text-size-adjust: 100%; }
           </table>
         </div>
       </div>
+    </section>
+
+    <!-- 過去問（短答式） -->
+    <section id="viewKakomon" class="wrap" hidden>
+      <div class="practice-head">
+        <div>
+          <div class="crumb">短答式・鑑定理論</div>
+          <h2>過去問</h2>
+        </div>
+        <div class="tabs" id="kkAmount" title="1回に解く量">
+          <button data-n="1">1肢</button><button data-n="5">5肢</button><button data-n="10">10肢</button><button data-n="all">1年分</button>
+        </div>
+      </div>
+      <div class="kk-stats" id="kkStats"></div>
+      <div id="kkMsg" class="card today-msg" hidden></div>
+      <div id="kkCard" hidden>
+        <div class="q-meta"><span id="kkWhere"></span><span id="kkProgress"></span></div>
+        <div class="kk-lead" id="kkLead"></div>
+        <div class="kk-stmt" id="kkStmt"></div>
+        <div class="kk-btns" id="kkAsk">
+          <button data-ans="1">正しい（○） <kbd>O</kbd></button>
+          <button data-ans="0">誤り（×） <kbd>X</kbd></button>
+        </div>
+        <div id="kkAnswer" hidden>
+          <div class="score-card kk-verdict" id="kkVerdict"></div>
+          <div class="kk-tags" id="kkTags"></div>
+          <div id="kkNote" class="kk-note" hidden></div>
+          <div id="kkSrc"></div>
+          <div class="toolbar sticky-bar">
+            <button id="kkToBody" hidden></button>
+            <span class="spacer"></span>
+            <button id="kkNext" class="primary">次へ <kbd>↩</kbd></button>
+          </div>
+        </div>
+      </div>
+      <p class="kk-credit">出典：『令和８年不動産鑑定士試験 短答式試験問題』『同 正解』（国土交通省）（https://www.mlit.go.jp/totikensangyo/kanteishi/shiken02.html）を加工して作成（肢に分け、正誤・対応する基準の原文を付加）</p>
     </section>
 
     <!-- 登録・管理 -->
@@ -1009,7 +1063,7 @@ function mergeDocs(a, b) {
     return {
       v: 2, items: w.items || [], deleted: w.deleted || {}, records: w.records || {}, tocRecords: w.tocRecords || {},
       tocStats: w.tocStats || {}, resetAt: w.resetAt || 0, questions: w.questions || [], qRecords: w.qRecords || {},
-      srs: Object.assign({}, SRS_DEFAULTS, w.srs || {}), replacedAt: Math.max(ra, rb),
+      srs: Object.assign({}, SRS_DEFAULTS, w.srs || {}), replacedAt: Math.max(ra, rb), kakomonRecords: w.kakomonRecords || {},
     };
   }
   const resetAt = Math.max(a.resetAt || 0, b.resetAt || 0);
@@ -1035,6 +1089,8 @@ function mergeDocs(a, b) {
   const records = mergeRecordMap(a.records, b.records, resetAt, id => alive.has(id));
   const tocRecords = mergeRecordMap(a.tocRecords, b.tocRecords, resetAt, () => true);
   const qRecords = mergeRecordMap(a.qRecords, b.qRecords, resetAt, id => aliveQ.has(id), id => qCut.get(id));
+  // 過去問の記録（肢ID → 記録）：両方を合わせる。古い形式の端末のデータには無いので、無ければ空として扱う
+  const kakomonRecords = mergeRecordMap(a.kakomonRecords, b.kakomonRecords, resetAt, () => true);
   // 目次の正誤回数：端末ごとの値のうち、回数の多い方（＝新しい方）を採る
   const tocStats = {};
   for (const d of [a, b]) {
@@ -1048,7 +1104,7 @@ function mergeDocs(a, b) {
   const sa = a.srs || {}, sb = b.srs || {};
   const srs = Object.assign({}, SRS_DEFAULTS, (sb.updatedAt || 0) > (sa.updatedAt || 0) ? sb : sa);
   srs.stop = [sa.stop || '', sb.stop || ''].sort().pop();
-  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords, srs, replacedAt: ra };
+  return { v: 2, items, deleted, records, tocRecords, tocStats, resetAt, questions, qRecords, srs, replacedAt: ra, kakomonRecords };
 }
 // ==== SRS-CORE END ====
 
@@ -1073,7 +1129,7 @@ function blankState(s = {}) {
     seen.add(it.created);
   }
   return {
-    // ここから下の10個は同期する
+    // ここから下の11個は同期する
     items,
     deleted: s.deleted || {},        // 削除した項目ID → 削除日時
     records: s.records || {},
@@ -1084,6 +1140,7 @@ function blankState(s = {}) {
     qRecords: s.qRecords || {},      // 問題ID → 記録の配列
     srs: Object.assign({}, SRS_DEFAULTS, s.srs || {}),  // 復習の設定（端末で共通）
     replacedAt: s.replacedAt || 0,   // バックアップを読み込んで置き換えた日時（古いデータは 0）
+    kakomonRecords: s.kakomonRecords || {},  // 過去問の肢ID → 記録 { at, ans, ok } の配列（古いデータは空）
     // ここから下は端末ごと
     drafts: s.drafts || {},
     tocDrafts: s.tocDrafts || {},    // 範囲#深さ → { 見出しのパス: 書きかけ }
@@ -1763,9 +1820,10 @@ function showView(name) {
   $('#viewEmpty').hidden = name !== 'empty';
   $('#viewToc').hidden = name !== 'toc';
   $('#viewQuiz').hidden = name !== 'quiz';
+  $('#viewKakomon').hidden = name !== 'kakomon';
   closeNav();
   if (name !== 'practice') { setWake(false); setFocusMode(false); }  // 本文以外の画面に移ったら解除（別の項目へは引き継ぐ）
-  setMobileTitle({ toc: '目次', manage: '登録・管理', quiz: '問題' }[name]);
+  setMobileTitle({ toc: '目次', manage: '登録・管理', quiz: '問題', kakomon: '過去問' }[name]);
   if (name !== 'practice') { cur.id = null; renderList(); }
 }
 
@@ -1941,7 +1999,8 @@ function navTree(items) {
 }
 // 項目の並び（章の順 → 条文の順）。章の順は目次の順。並び順に関わる処理は、すべてこれを使う
 let CHAP_KEYS = null;
-const orderedItems = () => srsSortItems(state.items, CHAP_KEYS || (CHAP_KEYS = TOC.filter(n => n.lv === 1).map(n => nk(n.part + n.chap))));
+const chapKeys = () => CHAP_KEYS || (CHAP_KEYS = TOC.filter(n => n.lv === 1).map(n => nk(n.part + n.chap)));
+const orderedItems = () => srsSortItems(state.items, chapKeys());
 // 優先度（項目の priority：'A'・'B'・'C'。未設定は付けない）。絞り込みは 'all'・'A'（Aだけ）・'AB'（A・B）
 const PRI_SETS = { all: null, A: ['A'], AB: ['A', 'B'] };
 const priOk = (it, f) => { const set = PRI_SETS[f || 'all']; return !set || set.includes(it && it.priority); };
@@ -2008,6 +2067,11 @@ function renderList() {
     '</button>' +
     `<button class="item toc-entry${$('#viewQuiz').hidden || quiz.today ? '' : ' active'}" data-quiz="1"><span class="t">問題</span>` +
     `<span class="badge b-none" title="登録されている問題の数">${state.questions.length}問</span></button>`;
+  if (!kk.data && !kk.err) kkLoad().then(renderList).catch(() => {});  // 過去問のデータを読み込んだら数字を出す
+  const kt = kk.data ? kkStats(kk.pool) : null;
+  html += `<button class="item toc-entry${$('#viewKakomon').hidden ? '' : ' active'}" data-kakomon="1"><span class="t">過去問</span>` +
+    (kt && kt.solved ? `<span class="badge ${scoreClass(kt.rate)}" title="初回の正答率">${kt.rate}%</span>` : '') +
+    (kt ? `<span class="badge b-none" title="解いた肢 / 全肢">${kt.solved}/${kt.total}</span>` : '') + '</button>';
   for (const ch of navTree(items)) {
     const chOpen = !!q || !!open['c:' + ch.cat];  // 絞り込み中は、該当する章・節をすべて開く
     html += `<button class="nav-row nav-ch" data-nav="${esc('c:' + ch.cat)}" aria-expanded="${chOpen}">` +
@@ -2812,7 +2876,7 @@ function todayShow() {
     quiz.extra = false;
     renderList();
     return todayMsg('<h3>今日の分 完了</h3><p>おつかれさまでした。</p>' +
-      `<div class="row">${noMore ? '' : '<button class="primary" data-today-act="more">もう1問やる</button>'}<button data-today-act="home">本文・目次へ</button></div>`);
+      `<div class="row">${noMore ? '' : '<button class="primary" data-today-act="more">もう1問やる</button>'}<button data-today-act="kakomon">過去問を解く</button><button data-today-act="home">本文・目次へ</button></div>`);
   }
   $('#qTodayMsg').hidden = true; $('#qEmpty').hidden = true; $('#qCard').hidden = false;
   quiz.list = [q]; quiz.pos = 0;
@@ -3093,6 +3157,7 @@ $('#qTodayMsg').addEventListener('click', e => {
   if (act === 'night') { quiz.nightOkDay = srsDayKey(appNow()); todayShow(); }
   else if (act === 'more') { quiz.extra = true; todayShow(); }
   else if (act === 'home') showHome();
+  else if (act === 'kakomon') openKakomon();
   else if (act === 'settings') { openManage(); $('#srsCard').scrollIntoView(); }
   else if (act === 'page') { selectItem(b.dataset.id); setPhase('read'); }
 });
@@ -3155,11 +3220,211 @@ $('#qfNew').addEventListener('click', resetQuizForm);
 $('#qfDelete').addEventListener('click', deleteQuestion);
 $('#qTable').addEventListener('click', e => { const b = e.target.closest('[data-qedit]'); if (b) editQuestion(b.dataset.qedit); });
 
+// ---------- 過去問（短答式） ----------
+// 問題データ（kakomon/*.json。tools/kakomon_*.py で作る）を読み、肢を1つずつ「正しい／誤り」で解く。
+// 記録は state.kakomonRecords（肢ID → { at, ans, ok } の配列。同期する）。今日の分（FSRS）とはつながない
+const KAKOMON_FILES = ['kakomon/riron_R8.json'];
+const KK_AMOUNTS = { 1: '1肢', 5: '5肢', 10: '10肢', all: '1年分' };
+const kk = { data: null, loading: null, err: false, pool: [], list: [], pos: 0, phase: 'msg', got: [], nightOkDay: null };
+// データはアプリと同じ場所の静的なファイル（オフラインでは Service Worker の保存版）。読むだけで、保存・同期はしない
+function kkLoad() {
+  if (kk.data) return Promise.resolve(kk.data);
+  if (!kk.loading) {
+    kk.loading = Promise.all(KAKOMON_FILES.map(f => fetch(f).then(r => { if (!r.ok) throw new Error(f); return r.json(); })))
+      .then(list => {
+        kk.data = list;
+        kk.err = false;
+        // 出題する肢：5肢から選ぶ問題・組合せの問題の肢のうち、正誤が決まっているもの（空欄補充・計算は出さない）
+        kk.pool = list.flatMap(exam => exam.questions
+          .filter(q => q.type === 'single' || q.type === 'combo')
+          .flatMap(q => q.stmts.filter(st => st.ok === true || st.ok === false).map(st => ({ exam, q, st }))));
+        return list;
+      })
+      .catch(e => { kk.loading = null; kk.err = true; throw e; });
+  }
+  return kk.loading;
+}
+const kkRecs = id => state.kakomonRecords[id] || [];
+const kkExamLabel = exam => exam.exam.replace(/^R(\d+)$/, '令和$1年');
+const kkAmount = () => (state.settings.kkAmount in KK_AMOUNTS ? state.settings.kkAmount : '5');
+// 初回の正答率（各肢の最初の記録だけ）・復習の正答率（2回目以降）・解いた肢
+function kkStats(pool) {
+  let solved = 0, firstOk = 0, rev = 0, revOk = 0;
+  for (const x of pool) {
+    const rs = kkRecs(x.st.id);
+    if (!rs.length) continue;
+    solved++;
+    if (rs[0].ok) firstOk++;
+    for (const r of rs.slice(1)) { rev++; if (r.ok) revOk++; }
+  }
+  return { total: pool.length, solved, firstOk, rev, revOk, rate: solved ? Math.round(firstOk / solved * 100) : null };
+}
+// 1回分の肢：まだ解いていない肢（ランダム）→ 前回まちがえた肢 → 解いた回数の少ない肢
+function kkBuild(n) {
+  const lastAt = x => { const rs = kkRecs(x.st.id); return rs.length ? rs[rs.length - 1].at : 0; };
+  const unseen = kk.pool.filter(x => !kkRecs(x.st.id).length);
+  for (let i = unseen.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [unseen[i], unseen[j]] = [unseen[j], unseen[i]]; }
+  const seen = kk.pool.filter(x => kkRecs(x.st.id).length);
+  const wrong = seen.filter(x => !kkRecs(x.st.id).at(-1).ok).sort((a, b) => lastAt(a) - lastAt(b));
+  const rest = seen.filter(x => kkRecs(x.st.id).at(-1).ok)
+    .sort((a, b) => kkRecs(a.st.id).length - kkRecs(b.st.id).length || lastAt(a) - lastAt(b));
+  const all = [...unseen, ...wrong, ...rest];
+  return n === 'all' ? all : all.slice(0, +n);
+}
+// 肢の原文を含む本文の項目（章が同じで、原文の最初の部分が本文に出てくるもの）
+function kkItemOf(src) {
+  if (!src || src.cat === 'その他' || !src.text) return null;
+  const head = nk(src.text.split('\n')[0]).slice(0, 30);
+  const c = nk(src.cat);
+  return orderedItems().find(it => {
+    const k = nk(it.cat || '');
+    return k.startsWith(c) && !/^\d/.test(k.slice(c.length)) && nk(bodyOf(it.text).plain).includes(head);
+  }) || null;
+}
+
+function openKakomon() {
+  showView('kakomon');
+  renderKkAmount();
+  renderList();
+  kk.data ? kkStart() : kkMsg('<p>読み込み中…</p>');
+  if (!kk.data) kkLoad().then(() => { if (!$('#viewKakomon').hidden) kkStart(); renderList(); })
+    .catch(() => kkMsg('<h3>過去問のデータを読み込めませんでした</h3><p>通信できる場所でアプリを開き直してください。</p>'));
+}
+function renderKkAmount() {
+  for (const b of document.querySelectorAll('#kkAmount [data-n]')) b.classList.toggle('on', b.dataset.n === kkAmount());
+}
+function kkMsg(html) {
+  kk.phase = 'msg';
+  $('#kkCard').hidden = true;
+  $('#kkMsg').innerHTML = html;
+  $('#kkMsg').hidden = false;
+}
+// 新しい回を始める（夜のお休みの時間は、今日の分と同じ文言を出す）
+function kkStart() {
+  renderKkStats();
+  if (kk.nightOkDay !== srsDayKey(appNow()) && isNightNow()) {
+    return kkMsg('<h3>夜はお休み</h3><p>今日の分は終わったことにして大丈夫です。</p>' +
+      '<div class="row"><button data-kk-act="night">それでもやる</button><button data-kk-act="home">本文・目次へ</button></div>');
+  }
+  if (!kk.pool.length) return kkMsg('<h3>出題できる肢がありません</h3>');
+  Object.assign(kk, { list: kkBuild(kkAmount()), pos: 0, got: [] });
+  kkShow();
+}
+function kkShow() {
+  const x = kk.list[kk.pos];
+  kk.phase = 'ask';
+  $('#kkMsg').hidden = true;
+  $('#kkCard').hidden = false;
+  $('#kkWhere').textContent = `${kkExamLabel(x.exam)} 問${x.q.no} 肢${x.st.key}`;
+  const n = kkRecs(x.st.id).length;
+  $('#kkProgress').textContent = `${kk.pos + 1} / ${kk.list.length}` + (n ? `（${n + 1}回目）` : '');
+  $('#kkLead').textContent = x.q.lead;
+  $('#kkStmt').textContent = x.st.text;
+  $('#kkAsk').hidden = false;
+  $('#kkAnswer').hidden = true;
+  scrollToTop();
+}
+function kkAnswer(ans) {
+  if (kk.phase !== 'ask') return;
+  const x = kk.list[kk.pos], st = x.st, ok = ans === st.ok;
+  (state.kakomonRecords[st.id] = state.kakomonRecords[st.id] || []).push({ at: appNow(), ans, ok });
+  save(true);
+  kk.got.push(ok);
+  kk.phase = 'answer';
+  const mark = v => (v ? '正しい（○）' : '誤り（×）');
+  $('#kkVerdict').innerHTML = `<span class="big" style="color:${ok ? 'var(--good)' : 'var(--bad)'}">${ok ? '正解' : '不正解'}</span>` +
+    `<span>この肢は <b>${mark(st.ok)}</b></span><span class="muted">あなたの答え：${mark(ans)}</span>`;
+  const tags = [];
+  if (!st.checked) tags.push('<span class="badge b-mid">未確認</span>');
+  if (!st.fixed) tags.push('<span class="badge b-mid">正誤は原文から判断</span>');
+  $('#kkTags').innerHTML = tags.join('');
+  $('#kkTags').hidden = !tags.length;
+  $('#kkNote').textContent = st.note ? `メモ：${st.note}` : '';
+  $('#kkNote').hidden = !st.note;
+  $('#kkSrc').innerHTML = kkSrcHtml(st);
+  const it = kkItemOf(st.src);
+  $('#kkToBody').hidden = !it;
+  $('#kkToBody').textContent = it ? `本文：${it.title}` : '';
+  $('#kkToBody').dataset.id = it ? it.id : '';
+  $('#kkNext').innerHTML = (kk.pos + 1 < kk.list.length ? '次へ' : '結果へ') + ' <kbd>↩</kbd>';
+  $('#kkAsk').hidden = true;
+  $('#kkAnswer').hidden = false;
+  renderKkStats();
+  renderList();
+}
+// 根拠の原文。正しい肢は原文だけ、誤りの肢は肢の文と、原文との違い（本文の答え合わせと同じ色分け）を上下に並べる
+function kkSrcHtml(st) {
+  const src = st.src || { cat: 'その他', sec: '', text: '' };
+  const text = t => `<div class="sheet kk-text">${esc(t)}</div>`;
+  if (src.cat === 'その他') return '<div class="kk-label">根拠：基準・留意事項に直接の記載なし</div>' + (src.text ? text(src.text) : '');
+  const where = `${src.cat}${src.sec ? ' ' + src.sec : ''}`;
+  if (st.ok) return `<div class="kk-label">原文（${esc(where)}）</div>` + text(src.text);
+  let diffHtml = null;
+  try { diffHtml = compare(src.text, st.text, 'loose', null, true).html; } catch (e) { diffHtml = null; }
+  return '<div class="kk-label">肢</div>' + text(st.text) +
+    `<div class="kk-label">原文（${esc(where)}）と肢の違い</div>` +
+    (diffHtml == null ? text(src.text)
+      : '<div class="legend"><span><span class="d-miss">赤</span>＝原文にあって肢にない</span><span><span class="d-extra">取消線</span>＝肢にだけある</span></div>' +
+        `<div class="sheet kk-text">${diffHtml}</div>`);
+}
+function kkNext() {
+  if (kk.phase !== 'answer') return;
+  if (++kk.pos < kk.list.length) return kkShow();
+  const n = kk.got.filter(Boolean).length, amount = kkAmount();
+  kkMsg(`<h3>${n} / ${kk.got.length} 正解</h3><p>おつかれさまでした。</p>` +
+    `<div class="row"><button class="primary" data-kk-act="more">もう${KK_AMOUNTS[amount]}</button><button data-kk-act="home">終える</button></div>`);
+  scrollToTop();
+}
+// 画面の上の数字：初回の正答率（全体・章別）、復習の正答率、解いた肢 / 全肢
+function renderKkStats() {
+  if (!kk.data) { $('#kkStats').innerHTML = ''; return; }
+  const all = kkStats(kk.pool);
+  const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : '—');
+  const cats = new Map();
+  for (const x of kk.pool) {
+    const c = (x.st.src && x.st.src.cat) || 'その他';
+    if (!cats.has(c)) cats.set(c, []);
+    cats.get(c).push(x);
+  }
+  const keys = chapKeys();
+  const rank = c => { const i = srsChapterRank(c, keys); return i < 0 ? Infinity : i; };
+  const rows = [...cats.entries()].sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([c, list]) => { const t = kkStats(list); return `<tr><td>${esc(c)}</td><td class="num">${pct(t.firstOk, t.solved)}</td><td class="num">${t.solved} / ${t.total}</td></tr>`; });
+  $('#kkStats').innerHTML =
+    `<span>初回の正答率 <b>${pct(all.firstOk, all.solved)}</b></span>` +
+    `<span>復習の正答率 <b>${pct(all.revOk, all.rev)}</b>${all.rev ? `（${all.rev}回）` : ''}</span>` +
+    `<span>解いた肢 <b>${all.solved}</b> / ${all.total}</span>` +
+    `<details><summary>章別</summary><table><thead><tr><th>章</th><th style="text-align:right">初回の正答率</th><th style="text-align:right">解いた肢</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
+}
+function kakomonKeydown(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || isTyping()) return;
+  if (kk.phase === 'ask' && (e.code === 'KeyO' || e.code === 'KeyX')) { e.preventDefault(); kkAnswer(e.code === 'KeyO'); }
+  else if (kk.phase === 'answer' && e.key === 'Enter') { e.preventDefault(); kkNext(); }
+}
+$('#kkAsk').addEventListener('click', e => { const b = e.target.closest('[data-ans]'); if (b) kkAnswer(b.dataset.ans === '1'); });
+$('#kkNext').addEventListener('click', kkNext);
+$('#kkToBody').addEventListener('click', e => { if (e.currentTarget.dataset.id) selectItem(e.currentTarget.dataset.id); });
+$('#kkAmount').addEventListener('click', e => {
+  const b = e.target.closest('[data-n]');
+  if (!b) return;
+  state.settings.kkAmount = b.dataset.n; save();
+  renderKkAmount();
+  if (kk.data && kk.phase !== 'msg' || $('#kkMsg').querySelector('[data-kk-act="more"]')) kkStart();  // 量を変えたら、その量で始め直す
+});
+$('#kkMsg').addEventListener('click', e => {
+  const b = e.target.closest('[data-kk-act]');
+  if (!b) return;
+  const act = b.dataset.kkAct;
+  if (act === 'night') { kk.nightOkDay = srsDayKey(appNow()); kkStart(); }
+  else if (act === 'more') kkStart();
+  else if (act === 'home') showHome();
+});
+
 // ---------- 同期（GitHub Gist） ----------
 // 本文・記録を非公開Gistの1ファイルに置き、各端末のデータと合算（マージ）して書き戻す。
 const SYNC_KEY = 'kanteiAnki.sync';   // { token, gistId, lastSync, pending } … この端末の中だけに保存
 const GIST_FILE = 'kantei-anki-data.json';
-const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords', 'srs', 'replacedAt'];
+const SYNC_FIELDS = ['items', 'deleted', 'records', 'tocRecords', 'tocStats', 'resetAt', 'questions', 'qRecords', 'srs', 'replacedAt', 'kakomonRecords'];
 let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
 let syncState = sync.token ? 'idle' : 'off';
 let syncErr = '', syncing = false, syncAgain = false, syncTimer = null;
@@ -3262,6 +3527,7 @@ function scheduleSync() {
 // 他の端末の変更を取り込んだあと、書いている途中の入力欄は触らずに表示だけ更新する
 function afterRemoteChange() {
   renderList();
+  if (!$('#viewKakomon').hidden) renderKkStats();  // もう1台で解いた記録を数字に入れる（解いている肢はそのまま）
   if (!$('#viewManage').hidden) renderManage();
   if (!$('#viewEmpty').hidden && state.items.length) return showHome();
   if (!$('#viewPractice').hidden) {
@@ -3355,6 +3621,7 @@ $('#itemList').addEventListener('click', e => {
   if (e.target.closest('[data-toc]')) return openToc();
   if (e.target.closest('[data-quiz]')) return openQuiz();
   if (e.target.closest('[data-today]')) return openToday();
+  if (e.target.closest('[data-kakomon]')) return openKakomon();
   const b = e.target.closest('[data-id]'); if (b) selectItem(b.dataset.id);
 });
 $('#emptyToc').addEventListener('click', () => openToc());
@@ -3469,6 +3736,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && hideVisibleHint()) { e.preventDefault(); return; }
   if (!$('#viewToc').hidden) return tocKeydown(e);
   if (!$('#viewQuiz').hidden) return quizKeydown(e);
+  if (!$('#viewKakomon').hidden) return kakomonKeydown(e);
   if ($('#viewPractice').hidden) return;
   if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     if (!isTyping() && cur.phase !== 'write') { e.preventDefault(); moveItem(e.key === 'ArrowLeft' ? -1 : 1); }

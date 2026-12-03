@@ -20,7 +20,7 @@
 - 外部ライブラリは `vendor/ts-fsrs-5.4.2.umd.js` だけ（FSRS-6 のスケジューラー。グローバル変数 `FSRS` として読み込む）。CDN は使わない
 - PWA：`manifest.webmanifest` と `sw.js`（Service Worker）
   - `sw.js` はネットワーク優先。4秒でつながらなければキャッシュの版を使う
-  - キャッシュ名は `kantei-anki-v2`。キャッシュするファイル（`ASSETS`）を増減したら、キャッシュ名の数字を上げる
+  - キャッシュ名は `kantei-anki-v3`。キャッシュするファイル（`ASSETS`）を増減したら、キャッシュ名の数字を上げる
 - 画面幅 760px 以下をスマホ表示とする（`isMobile()`）
 - ダークモード対応（`prefers-color-scheme`）
 
@@ -64,6 +64,7 @@
   - `qRecords`：問題 ID → 記録の配列（本文の記録の形に `autoRating`、選び直したときは `rating`・`ratedAt` が付く）
   - `srs`：復習の設定 `{ retention, again, good, daily, night, cats, updatedAt, stop, scope }`（`scope` は進める範囲 `'A'`・`'AB'`・`'all'`）
   - `replacedAt`：バックアップを読み込んで置き換えた日時（古いデータは 0）
+  - `kakomonRecords`：過去問の肢 ID → 記録 `{ at, ans, ok }` の配列（古いデータは空）。問題データ（`kakomon/*.json`）はアプリと同じ場所から読むだけで、`state` には入れない
 - 端末ごとのもの：`drafts`（本文の書きかけ）、`tocDrafts`（目次の書きかけ）、`settings`（判定方法・最後に開いた画面・絞り込み・一覧の開閉など）
 
 同期（GitHub Gist）：
@@ -71,7 +72,7 @@
 - 同期のたびに Gist を読み、`mergeDocs()` で手元と合わせてから書き戻す
   - `replacedAt` が違うときは、新しい側をそのまま採る（バックアップの読み込みは合算しない）
   - 項目・問題：`updatedAt` が新しい方。削除の印の方が新しければ消す
-  - 記録：両方を合わせる（`at` と `score` が同じものは1つ。`ratedAt` が新しい方を残す）。`resetAt` より前と、問題ごとの `histResetAt` より前は捨てる
+  - 記録（過去問の記録も）：両方を合わせる（`at` と `score` が同じものは1つ。`ratedAt` が新しい方を残す）。`resetAt` より前と、問題ごとの `histResetAt` より前は捨てる
   - 復習の設定：`updatedAt` が新しい方。`stop` は日付が新しい方
 - 変更から2秒後・アプリに戻ったとき・電波が戻ったときに同期する
 

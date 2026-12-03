@@ -290,6 +290,38 @@ Deno.test('同期：問題の復習履歴をリセットすると、もう1台�
   assertEquals(m3.qRecords.q1.map(r => r.at), [100, 200]);
 });
 
+// ---------- 同期：過去問の記録（kakomonRecords） ----------
+const kr = (at, ans, ok) => ({ at, ans, ok });
+Deno.test('同期：過去問の記録は両方を合わせ、同じ日時の記録は1つにする', () => {
+  const a = doc({ kakomonRecords: { 'R8-riron-01-1': [kr(100, true, true)], 'R8-riron-02-1': [kr(200, false, false)] } });
+  const b = doc({ kakomonRecords: { 'R8-riron-01-1': [kr(100, true, true), kr(300, false, false)] } });
+  for (const m of [mergeDocs(a, b), mergeDocs(b, a)]) {
+    assertEquals(m.kakomonRecords['R8-riron-01-1'].map(r => r.at), [100, 300]);
+    assertEquals(m.kakomonRecords['R8-riron-02-1'].map(r => r.at), [200]);
+  }
+});
+
+Deno.test('同期：過去問の記録がない古い形式の端末と合わせても、記録は消えない', () => {
+  const mine = doc({ kakomonRecords: { 'R8-riron-01-1': [kr(100, true, true)] } });
+  const old = doc({});
+  delete old.kakomonRecords;  // 古い版の端末の同期データには、このフィールドがない
+  for (const m of [mergeDocs(mine, old), mergeDocs(old, mine)]) assertEquals(m.kakomonRecords['R8-riron-01-1'].length, 1);
+  const none = mergeDocs(old, { ...old });
+  assertEquals(none.kakomonRecords, {});
+});
+
+Deno.test('同期：バックアップを読み込んだ側があれば、過去問の記録もその側をそのまま採る', () => {
+  const backup = doc({ kakomonRecords: { 'R8-riron-01-1': [kr(100, true, true)] }, replacedAt: 500 });
+  const other = doc({ kakomonRecords: { 'R8-riron-01-1': [kr(100, true, true), kr(200, true, false)], 'R8-riron-03-1': [kr(250, true, true)] } });
+  for (const m of [mergeDocs(backup, other), mergeDocs(other, backup)]) {
+    assertEquals(Object.keys(m.kakomonRecords), ['R8-riron-01-1']);
+    assertEquals(m.kakomonRecords['R8-riron-01-1'].length, 1);
+  }
+  const old = doc({ replacedAt: 600 });
+  delete old.kakomonRecords;
+  assertEquals(mergeDocs(backup, old).kakomonRecords, {});
+});
+
 // ---------- 項目・問題の並び順（条文の順）と、進める範囲 ----------
 // 目次の章（index.html の TOC の章を nk でそろえた形）
 const CHAPS = ['総論第1章', '総論第2章', '総論第3章', '総論第4章', '総論第5章', '総論第6章', '総論第7章', '総論第8章', '総論第9章', '各論第1章'];
