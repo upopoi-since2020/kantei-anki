@@ -512,7 +512,7 @@ Deno.test('並び順：番号が同じ項目は order（ファイル内での順
   assertEquals(ids(srsSortItems(items, CHAPS)), ['c', 'b', 'a']);
 });
 
-// 全章ファイル（総論第N章.txt）：順番と登録日時を外してばらばらにしても、ファイルの順（条文の順）に戻ること。
+// 全章ファイル（総論第N章.txt）：順番と登録日時を外してばらばらにしても、ファイルの順（条文の順）に戻ること（番号が同じ項目だけは順番を残す）。
 // 新しい章ファイルや、分け直したファイルで番号の読み取りが崩れたら、ここで失敗する
 Deno.test('並び順：リポジトリの全章ファイルが、番号の順でファイルの順に並ぶ', async () => {
   const files = [];
@@ -529,6 +529,12 @@ Deno.test('並び順：リポジトリの全章ファイルが、番号の順で
     }
     const expected = items.map(it => it.title);
     assertEquals(srsTitleOrderIssues(expected), [], f);
+    // 番号が同じ項目（「Ⅳ ３．（１）①…」と「（１）②…」など。①・ア の段は読まない）は、ファイル内の順番（order）で並ぶ（1.12）。
+    // そうした項目にだけ order を付け、ほかの項目は番号だけで元の順に戻ることを確かめる
+    const keyOf = it => JSON.stringify(srsTitleKey(it.title));
+    const count = new Map();
+    for (const it of items) count.set(keyOf(it), (count.get(keyOf(it)) || 0) + 1);
+    items.forEach((it, i) => { if (count.get(keyOf(it)) > 1) it.order = i + 1; });
     for (let seed = 1; seed <= 3; seed++) {
       const mixed = shuffle(items, seed).map((it, i) => ({ ...it, created: 1000 - i }));  // 登録順もばらばら
       assertEquals(srsSortItems(mixed, CHAPS).map(it => it.title), expected, f);
