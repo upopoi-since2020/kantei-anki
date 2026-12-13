@@ -65,7 +65,7 @@
   - `srs`：復習の設定 `{ retention, again, good, daily, night, cats, updatedAt, stop, scope }`（`scope` は進める範囲 `'A'`・`'AB'`・`'all'`）
   - `replacedAt`：バックアップを読み込んで置き換えた日時（古いデータは 0）
   - `kakomonRecords`：過去問の肢 ID → 記録 `{ at, ans, ok }` の配列（古いデータは空）。問題データ（`kakomon/*.json`）はアプリと同じ場所から読むだけで、`state` には入れない
-- 端末ごとのもの：`drafts`（本文の書きかけ）、`tocDrafts`（目次の書きかけ）、`settings`（判定方法・最後に開いた画面・絞り込み・一覧の開閉など）
+- 端末ごとのもの：`drafts`（本文の書きかけ）、`tocDrafts`（目次の書きかけ）、`settings`（判定方法・最後に開いた画面・絞り込み・一覧の開閉・穴あきの量 `clozeAmount` など）
 
 同期（GitHub Gist）：
 - 非公開 Gist の `kantei-anki-data.json` 1ファイルに `{ v: 2, ...SYNC_FIELDS }` を、キーの順をそろえた JSON（`stableStringify`）で置く

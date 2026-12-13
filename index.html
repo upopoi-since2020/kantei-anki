@@ -177,6 +177,15 @@ textarea.sheet:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .d-var-note { color: var(--accent); font-size: .8em; }
 #btnWake.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .ryuui { border-left: 2px solid var(--muted); padding-left: 12px; margin: 4px 0; }
+/* 穴あき：隠した部分は字数分の□。押しやすいように上下左右に余白を取り、行の間隔を広げる */
+#clozeView { line-height: 2.4; }
+.cloze-bar { margin: 0 0 10px; }
+.hole {
+  cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  background: var(--accent-weak); color: var(--accent); border-radius: 5px; padding: 5px 3px; margin: 0 1px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.hole.open { background: var(--hint-bg); color: var(--text); }
 details { margin-top: 14px; }
 summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 
@@ -390,6 +399,7 @@ body { -webkit-text-size-adjust: 100%; }
         <div class="row">
           <div class="tabs">
             <button id="tabRead">読む</button>
+            <button id="tabCloze">穴あき</button>
             <button id="tabWrite">書く</button>
           </div>
           <button id="btnWake" class="small" aria-pressed="false" title="この画面を開いている間、画面を消灯させない" hidden>画面を消さない</button>
@@ -405,6 +415,16 @@ body { -webkit-text-size-adjust: 100%; }
       <div id="readArea">
         <div id="readView" class="sheet"></div>
         <div class="toolbar"><span class="spacer"></span><button id="btnGoWrite" class="primary">書いてみる</button></div>
+      </div>
+
+      <div id="clozeArea">
+        <div class="toolbar cloze-bar">
+          <div class="tabs" id="clozeAmount" title="隠す量"><button data-a="half">半分</button><button data-a="all">全部</button></div>
+          <button id="btnClozeOpen">全部開く</button>
+          <button id="btnClozeRedo">隠し直す</button>
+        </div>
+        <div id="clozeView" class="sheet"></div>
+        <div class="toolbar"><span class="spacer"></span><button id="btnClozeWrite" class="primary">書いてみる</button></div>
       </div>
 
       <div id="writeArea">
@@ -1144,7 +1164,7 @@ function blankState(s = {}) {
     // ここから下は端末ごと
     drafts: s.drafts || {},
     tocDrafts: s.tocDrafts || {},    // 範囲#深さ → { 見出しのパス: 書きかけ }
-    settings: Object.assign({ mode: 'strict', lastId: null, fadeOk: false, tocRange: '総論|第１章', tocDepth: 4, priFilter: 'all', qPri: 'all' }, s.settings || {}),
+    settings: Object.assign({ mode: 'strict', lastId: null, fadeOk: false, tocRange: '総論|第１章', tocDepth: 4, priFilter: 'all', qPri: 'all', clozeAmount: 'half' }, s.settings || {}),
   };
 }
 function load() {
@@ -1246,19 +1266,39 @@ function bodyOf(text) {
   bodyCache.set(text, b);
   return b;
 }
-// 「読む」画面用：留意事項の部分を線付きのブロックにする
-function bodyHtml(b) {
-  if (!b.flags) return esc(b.plain);
+// 「読む」画面用：留意事項の部分を線付きのブロックにする（fmt：ブロックの中の文字を HTML にする。穴あきで使う）
+function bodyHtml(b, fmt = esc) {
+  if (!b.flags) return fmt(b.plain);
   const chars = Array.from(b.plain);
   let html = '', i = 0;
   while (i < chars.length) {
     const f = b.flags[i];
     let j = i;
     while (j < chars.length && b.flags[j] === f) j++;
-    html += `<div${f ? ' class="ryuui"' : ''}>${esc(chars.slice(i, j).join('').replace(/\n$/, ''))}</div>`;
+    html += `<div${f ? ' class="ryuui"' : ''}>${fmt(chars.slice(i, j).join('').replace(/\n$/, ''))}</div>`;
     i = j;
   }
   return html;
+}
+// 「穴あき」画面用：漢字が2字以上続く部分を、字数分の□にする。
+// amount が 'half' なら隠す部分をランダムに約半分選び、'all' なら全部隠す。
+// 〔留意事項〕の印の行は bodyOf() で本文から除いてあるので、隠れることはない
+const CLOZE_RE = /\p{Script=Han}{2,}/gu;
+function clozeHtml(b, amount) {
+  const n = (b.plain.match(CLOZE_RE) || []).length;
+  const order = [...Array(n).keys()];
+  for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const hide = new Set(amount === 'all' ? order : order.slice(0, Math.round(n / 2)));
+  let k = 0;
+  return bodyHtml(b, text => {
+    let html = '', last = 0;
+    for (const m of text.matchAll(CLOZE_RE)) {
+      html += esc(text.slice(last, m.index));
+      html += hide.has(k++) ? `<span class="hole" data-w="${esc(m[0])}">${'□'.repeat(Array.from(m[0]).length)}</span>` : esc(m[0]);
+      last = m.index + m[0].length;
+    }
+    return html + esc(text.slice(last));
+  });
 }
 
 // ---------- 表記ゆれ ----------
@@ -1830,10 +1870,10 @@ function showView(name) {
 function selectItem(id) {
   const it = getItem(id);
   if (!it) return showHome();
-  // 本文の画面から移るときは、直前のモードを引き継ぐ（「読む」→「読む」、「書く」・答え合わせの結果→「書く」）。
+  // 本文の画面から移るときは、直前のモードを引き継ぐ（「読む」→「読む」、「穴あき」→「穴あき」、「書く」・答え合わせの結果→「書く」）。
   // ほかの画面から来たとき（目次・問題の「本文」ボタン、アプリを開いた直後など）は「読む」から
   const from = !$('#viewPractice').hidden && cur.id ? cur.phase : null;
-  const phase = from === 'write' || from === 'result' ? 'write' : 'read';
+  const phase = from === 'write' || from === 'result' ? 'write' : from === 'cloze' ? 'cloze' : 'read';
   cur = { id, phase, hintsUsed: 0, startedAt: null, hint: null, lastInput: '' };
   state.settings.lastId = id; save();
   showView('practice');
@@ -1853,17 +1893,34 @@ function selectItem(id) {
 }
 
 function setPhase(p) {
+  const prev = cur.phase;
   cur.phase = p;
   // 「読む」では画面を消さないボタン（スマホ表示だけ）、「書く」では判定方法の欄を、タブの右に出す。
   // 「書く」などに移ったら、画面を消さない設定は解除
   showWakeButton();
-  $('#mode').hidden = p === 'read';
+  $('#mode').hidden = p === 'read' || p === 'cloze';
   $('#readArea').hidden = p !== 'read';
+  $('#clozeArea').hidden = p !== 'cloze';
+  if (p === 'cloze' && (prev !== 'cloze' || cur.clozeText == null)) renderCloze();  // 穴あきに入るたび・別の項目に移るたびに隠し直す
   $('#writeArea').hidden = p !== 'write';
   $('#resultArea').hidden = p !== 'result';
   $('#tabRead').classList.toggle('on', p === 'read');
-  $('#tabWrite').classList.toggle('on', p !== 'read');
+  $('#tabCloze').classList.toggle('on', p === 'cloze');
+  $('#tabWrite').classList.toggle('on', p === 'write' || p === 'result');
   if (p === 'write' && !isMobile()) setTimeout(() => $('#input').focus(), 0);  // iPhoneでは勝手にキーボードを出さない
+}
+
+// 穴あき：隠す量のボタンの表示と、本文の穴あけ（記録は残さない）
+function renderCloze() {
+  const it = getItem(cur.id); if (!it) return;
+  const amount = state.settings.clozeAmount === 'all' ? 'all' : 'half';
+  document.querySelectorAll('#clozeAmount button').forEach(b => b.classList.toggle('on', b.dataset.a === amount));
+  cur.clozeText = it.text;
+  $('#clozeView').innerHTML = clozeHtml(bodyOf(it.text), amount);
+}
+function toggleHole(h, open) {
+  h.classList.toggle('open', open);
+  h.textContent = open ? h.dataset.w : '□'.repeat(Array.from(h.dataset.w).length);
 }
 
 function updateCount() {
@@ -3534,6 +3591,7 @@ function afterRemoteChange() {
     const it = getItem(cur.id);
     if (!it) return showHome();
     $('#readView').innerHTML = bodyHtml(bodyOf(it.text));
+    if (cur.phase === 'cloze' && it.text !== cur.clozeText) renderCloze();  // 本文が変わったときだけ隠し直す（開いた穴を同期のたびに閉じない）
     renderHistory();
   }
   if (!$('#viewToc').hidden) {
@@ -3632,6 +3690,18 @@ $('#emptySample').addEventListener('click', addSample);
 $('#tabRead').addEventListener('click', () => setPhase('read'));
 $('#tabWrite').addEventListener('click', () => setPhase(cur.phase === 'result' ? 'result' : 'write'));
 $('#btnGoWrite').addEventListener('click', () => setPhase('write'));
+$('#tabCloze').addEventListener('click', () => setPhase('cloze'));
+$('#btnClozeWrite').addEventListener('click', () => setPhase('write'));
+$('#clozeAmount').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  state.settings.clozeAmount = b.dataset.a; save();
+  renderCloze();
+});
+$('#btnClozeOpen').addEventListener('click', () => document.querySelectorAll('#clozeView .hole').forEach(h => toggleHole(h, true)));
+$('#btnClozeRedo').addEventListener('click', renderCloze);
+$('#clozeView').addEventListener('click', e => {
+  const h = e.target.closest('.hole'); if (h) toggleHole(h, !h.classList.contains('open'));
+});
 $('#priSet').addEventListener('click', e => {
   const b = e.target.closest('[data-p]');
   if (!b) return;
@@ -3653,7 +3723,7 @@ function moveItem(dir) {
   if (to) selectItem(to);
 }
 // スマホの左右スワイプで前後の項目へ。誤操作を避けるため、次の場合だけ反応する：
-// 「読む」か答え合わせの結果の画面、1本指、画面の端から始めていない、横に80px以上・横が縦の2倍以上、0.6秒以内、文字を選択していない
+// 「読む」「穴あき」か答え合わせの結果の画面、1本指、画面の端から始めていない、横に80px以上・横が縦の2倍以上、0.6秒以内、文字を選択していない
 let swipe = null;
 $('#viewPractice').addEventListener('touchstart', e => {
   const t = e.touches[0];
