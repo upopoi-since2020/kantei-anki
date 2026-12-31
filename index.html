@@ -40,7 +40,7 @@ body {
   font-size: 15px; line-height: 1.6;
 }
 [hidden] { display: none !important; }
-.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; }
+.app { display: grid; grid-template-columns: clamp(220px, var(--side-w, 290px), 50vw) 1fr; height: 100vh; }
 
 /* ---- sidebar ---- */
 .sidebar { border-right: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
@@ -193,6 +193,15 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 /* 集中モード（PC の本文の画面だけ）：左の一覧・タイトル・記録を隠し、文字を大きくする。
    1行が長くなりすぎないよう、本文の幅は1行40字台に収める */
 #btnFocus.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* 左の一覧の幅を変えるつまみ（PC だけ）：右の境界線の上に重ねる */
+.side-resizer { display: none; }
+@media (min-width: 761px) {
+  .sidebar { position: relative; }
+  .side-resizer { display: block; position: absolute; top: 0; bottom: 0; right: -6px; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
+  .side-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; }
+  .side-resizer:hover::after, body.side-resizing .side-resizer::after { background: var(--accent); }
+  body.side-resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+}
 @media (min-width: 761px) {
   body.focus-mode .sidebar { display: none; }
   body.focus-mode .app { grid-template-columns: 1fr; }
@@ -381,6 +390,7 @@ body { -webkit-text-size-adjust: 100%; }
       <button data-pf="all">すべて</button><button data-pf="A">Aだけ</button><button data-pf="AB">A・B</button>
     </div>
     <nav id="itemList"></nav>
+    <div class="side-resizer" id="sideResizer"></div>
   </aside>
 
   <main>
@@ -1838,6 +1848,36 @@ function applyModeLabels() {
 }
 matchMedia('(max-width: 760px)').addEventListener('change', () => { applyModeLabels(); showWakeButton(); });
 
+// ---------- 左の一覧の幅（PC だけ。右の境界線をドラッグして変える。ダブルクリックで元の幅に戻す） ----------
+// 幅は端末ごとの設定（settings.sideWidth。なければ 290px）。最小 220px・最大は画面幅の半分（CSS の clamp でも抑えるので、
+// ウィンドウを狭くしたときは保存した幅を変えずに表示だけ縮む）
+const SIDE_MIN = 220;
+function applySideWidth() {
+  const w = state.settings.sideWidth;
+  if (Number.isFinite(w)) $('.app').style.setProperty('--side-w', w + 'px');
+  else $('.app').style.removeProperty('--side-w');
+}
+let sideDrag = null;  // ドラッグ中：{ grab: つかんだ位置と境界線のずれ, x: 押した位置, moved }
+$('#sideResizer').addEventListener('mousedown', e => e.preventDefault());  // 文字の選択を始めない。書く欄のカーソルも外さない
+$('#sideResizer').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  sideDrag = { grab: e.clientX - $('.sidebar').getBoundingClientRect().right, x: e.clientX, moved: false };
+  $('#sideResizer').setPointerCapture(e.pointerId);
+  document.body.classList.add('side-resizing');
+});
+$('#sideResizer').addEventListener('pointermove', e => {
+  if (!sideDrag || (!sideDrag.moved && e.clientX === sideDrag.x)) return;
+  sideDrag.moved = true;
+  state.settings.sideWidth = Math.max(SIDE_MIN, Math.min(Math.floor(innerWidth / 2), Math.round(e.clientX - sideDrag.grab)));
+  applySideWidth();
+});
+$('#sideResizer').addEventListener('lostpointercapture', () => {  // 離したとき・中断したとき
+  if (sideDrag && sideDrag.moved) save();
+  sideDrag = null;
+  document.body.classList.remove('side-resizing');
+});
+$('#sideResizer').addEventListener('dblclick', () => { delete state.settings.sideWidth; applySideWidth(); save(); });
+
 // ---------- 集中モード（PC の本文の画面だけ。F キーかボタンで出入りする） ----------
 function setFocusMode(on) {
   document.body.classList.toggle('focus-mode', on);
@@ -2138,7 +2178,7 @@ function renderList() {
       if (e.item) { html += navItemRow(e.item, false); continue; }
       const sOpen = !!q || !!open[e.key];
       html += `<button class="nav-row nav-sec" data-nav="${esc(e.key)}" aria-expanded="${sOpen}">` +
-        `<span class="ar">${sOpen ? '▾' : '▸'}</span><span class="t">${esc(secLabel(ch.cat, e.sec))}</span>${navProgress(e.items)}</button>`;
+        `<span class="ar">${sOpen ? '▾' : '▸'}</span><span class="t" title="${esc(secLabel(ch.cat, e.sec))}">${esc(secLabel(ch.cat, e.sec))}</span>${navProgress(e.items)}</button>`;
       if (sOpen) for (const it of e.items) html += navItemRow(it, true);
     }
   }
@@ -2333,6 +2373,7 @@ function importData(file) {
       if (!confirm(`${s.items.length}件の項目を読み込みます。今のデータは置き換わります。同期している場合は、同期先のデータも置き換わります（もう1台の端末も、次の同期でこの内容になります）。よろしいですか？`)) return;
       state = blankState(s);
       state.replacedAt = appNow();  // 同期では、この日時が新しい側のデータをそのまま採る（合算しない）
+      applySideWidth();
       save(true); openManage();
     } catch (e) { alert('読み込めませんでした。書き出したバックアップファイルを選んでください。'); }
   };
@@ -3842,6 +3883,7 @@ $('#exportBtn').addEventListener('click', exportData);
 $('#importFile').addEventListener('change', e => { if (e.target.files[0]) importData(e.target.files[0]); e.target.value = ''; });
 
 applyModeLabels();
+applySideWidth();
 startApp();
 setSyncState(syncState);
 if (sync.token) syncNow();
