@@ -5,12 +5,13 @@
   python3 tools/pdf_lines.py kakomon/pdf/ryuui_H26.pdf /tmp/ryuui.json
   python3 tools/text_ch6_7.py /tmp/kijun.json /tmp/ryuui.json [出力先のフォルダ]
 
-本文は PDF の文字から取り出す（手で書き写さない）。ただし、次の2つだけは手で直す。
+本文は PDF の文字から取り出す（手で書き写さない）。ただし、次のものだけは手で直す。
 - 数式の行（FORMULAS）：PDF の数式は分数・添字が崩れて取り出せないため、PDF の画像と照らして
   1行の文字で書いた（2026-12-06）。書き方：分数は「÷」、べき乗は「＾」、添字は文字を続けて書く（ＰＬ、ａｋ）。
   式の記号の説明（「Ｐ：…」の「…」の部分）は PDF の文字から取り出し、記号だけを書き直す
 - 留意事項の「撤去費」：PDF の文字は「撒去費」になっているが、画像では「撤去費」（FIX_CHARS）
 - 段落の復元で、番号でない「イの場合」の後に入った空白を除く（FIX_CHARS）
+- 読みやすくするための改行（BREAKS）：利用者の指定した所で、長い段落を空行をはさんで分ける。文字は変えない
 """
 import json
 import re
@@ -25,6 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 #   「撒去費」：PDF の文字データの誤り（画像では「撤去費」）
 #   「イ の場合」：段落の復元（rebuild）が「イ」を番号とみて空白を入れたもの（原文は「イの場合において」）
 FIX_CHARS = [('撒去費', '撤去費'), ('イ の場合において選択する', 'イの場合において選択する')]
+
+# ---------- 読みやすくするための改行（利用者の指定） ----------
+# (範囲, 改行の前の語句, 改行の後の語句)。この2つの語句の間に空行を1行入れる。文字は変えない
+BREAKS = [
+    ('K7', '個別的要因を反映しているものであるから、', '取引事例等に係る不動産が同一需給圏内の類似地域等に存するもの'),
+    ('K7', '個別的要因の比較を、', '取引事例等に係る不動産が近隣地域に存するものである場合においては'),
+]
 
 # ---------- 範囲 ----------
 # (名前, 'K'＝基準 / 'R'＝留意事項, 始まりの見出し, 終わりの見出し)。見出しは大きい文字（14pt）の行
@@ -235,12 +243,22 @@ def fix_formulas(name, paras):
     return out + paras[i:]
 
 
+def add_breaks(name, paras):
+    """長い段落の途中に空行を入れる（BREAKS）。段落の数は変えない"""
+    for rng, before, after in [b for b in BREAKS if b[0] == name]:
+        hits = [k for k, s in enumerate(paras) if before + after in s]
+        if len(hits) != 1:
+            raise ValueError(f'改行の位置が1か所に決まりません: {before}（{len(hits)}か所）')
+        paras[hits[0]] = paras[hits[0]].replace(before + after, before + '\n\n' + after)
+    return paras
+
+
 def build(kjson, rjson):
     src = {'K': json.load(open(kjson, encoding='utf-8')), 'R': json.load(open(rjson, encoding='utf-8'))}
     paras = {}
     for name, (s, start, end) in RANGES.items():
         ps = fix_formulas(name, extract(src[s], start, end))
-        paras[name] = [p for p in ps if not DROP.match(p) and p not in DROP_EXACT]
+        paras[name] = add_breaks(name, [p for p in ps if not DROP.match(p) and p not in DROP_EXACT])
     return paras
 
 
